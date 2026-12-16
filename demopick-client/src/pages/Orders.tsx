@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { orderService, checkBookingCancellationLock } from '@/services/order.service'
 import { notificationService } from '@/services/notification.service'
-import { shopService } from '@/services/shop.service'
+import { shopService, compressReviewImageToBase64 } from '@/services/shop.service'
 import { cartService } from '@/services/cart.service'
 import { shippingService, ShippingOrderInfo } from '@/services/shipping.service'
 import { Button } from '@/components/ui/button'
@@ -836,7 +836,7 @@ export default function OrdersPage() {
     setOrderImages([])
   }
 
-  const handleOrderImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleOrderImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files || files.length === 0) return
 
@@ -845,18 +845,18 @@ export default function OrdersPage() {
       return
     }
 
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader()
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setOrderImages((prev) => [...prev, event.target!.result as string])
-        }
-      }
-      reader.readAsDataURL(file)
-    })
-
+    const selectedFiles = Array.from(files)
     if (orderFileInputRef.current) {
       orderFileInputRef.current.value = ''
+    }
+
+    try {
+      const compressedList = await Promise.all(
+        selectedFiles.map((file) => compressReviewImageToBase64(file, 800, 40 * 1024))
+      )
+      setOrderImages((prev) => [...prev, ...compressedList].slice(0, 3))
+    } catch {
+      toast.error('Không thể xử lý hình ảnh đính kèm. Vui lòng chọn ảnh JPEG/PNG hợp lệ.')
     }
   }
 
@@ -872,26 +872,31 @@ export default function OrdersPage() {
     }
 
     if (reviewingOrder) {
-      for (const item of reviewingOrder.items || []) {
-        if (item.item_type !== 'booking') {
-          await shopService.addReview(item.id || 1, {
-            productId: item.id || 1,
-            userName: reviewingOrder.customer_name || 'Khách hàng DemoPick',
-            rating: orderRating,
-            comment: orderComment.trim(),
-            variantPurchased: item.item_name,
-            isVerifiedPurchase: true,
-            images: orderImages.length > 0 ? orderImages : undefined,
-          })
+      try {
+        for (const item of reviewingOrder.items || []) {
+          if (item.item_type !== 'booking') {
+            const targetProductId = Number(item.product_id || item.id || 1)
+            await shopService.addReview(targetProductId, {
+              productId: targetProductId,
+              userName: reviewingOrder.customer_name || 'Khách hàng DemoPick',
+              rating: orderRating,
+              comment: orderComment.trim(),
+              variantPurchased: item.item_name,
+              isVerifiedPurchase: true,
+              images: orderImages.length > 0 ? orderImages : undefined,
+            })
+          }
         }
+
+        const updatedReviewed = { ...reviewedOrders, [reviewingOrder.order_code]: true }
+        setReviewedOrders(updatedReviewed)
+        safeSetLocalStorage('demopick_reviewed_orders', JSON.stringify(updatedReviewed))
+
+        toast.success(`Đã gửi đánh giá kèm hình ảnh cho đơn hàng #${reviewingOrder.order_code}!`)
+        setReviewingOrder(null)
+      } catch (err: any) {
+        toast.error(err?.response?.data?.message || 'Gửi đánh giá thất bại. Vui lòng thử lại.')
       }
-
-      const updatedReviewed = { ...reviewedOrders, [reviewingOrder.order_code]: true }
-      setReviewedOrders(updatedReviewed)
-      safeSetLocalStorage('demopick_reviewed_orders', JSON.stringify(updatedReviewed))
-
-      toast.success(`Đã gửi đánh giá kèm hình ảnh cho đơn hàng #${reviewingOrder.order_code}!`)
-      setReviewingOrder(null)
     }
   }
 

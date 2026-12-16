@@ -19,7 +19,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { shopService, ProductReview } from '@/services/shop.service'
+import { shopService, ProductReview, compressReviewImageToBase64 } from '@/services/shop.service'
 import { authHelpers } from '@/stores/useAuthStore'
 import { useAuthModalStore } from '@/stores/useAuthModalStore'
 
@@ -49,8 +49,8 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
   const [lightboxImage, setLightboxImage] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Handle Photo Upload
-  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Handle Photo Upload (Compressed via HTML5 Canvas <= 40KB JPEG)
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files || files.length === 0) return
 
@@ -59,18 +59,18 @@ export const ProductReviewsSection: React.FC<ProductReviewsSectionProps> = ({
       return
     }
 
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader()
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setUploadedImages((prev) => [...prev, event.target!.result as string])
-        }
-      }
-      reader.readAsDataURL(file)
-    })
-
+    const selectedFiles = Array.from(files)
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
+    }
+
+    try {
+      const compressedList = await Promise.all(
+        selectedFiles.map((file) => compressReviewImageToBase64(file, 800, 40 * 1024))
+      )
+      setUploadedImages((prev) => [...prev, ...compressedList].slice(0, 3))
+    } catch {
+      toast.error('Không thể nén hình ảnh đính kèm. Vui lòng chọn tệp JPEG/PNG hợp lệ.')
     }
   }
 

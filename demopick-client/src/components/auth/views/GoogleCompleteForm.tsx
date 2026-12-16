@@ -59,6 +59,10 @@ export const GoogleCompleteForm: React.FC<GoogleCompleteFormProps> = ({
       setError('Vui lòng nhập họ và tên hiển thị.')
       return
     }
+    if (!googleAccessToken) {
+      setError('Phiên xác thực Google đã hết hạn. Vui lòng bấm "Đổi tài khoản" để xác thực lại.')
+      return
+    }
     setError(null)
     setIsSubmitting(true)
     try {

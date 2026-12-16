@@ -92,10 +92,26 @@ export default function CourtMap() {
   }, []);
 
   // Fetch real courts from database
-  const { data: dbCourts = [] } = useQuery({
+  const { data: dbCourts = [], refetch: refetchCourts } = useQuery({
     queryKey: ["admin-courts"],
     queryFn: adminService.getCourts,
   });
+
+  const handleToggleCourtMaintenance = async (courtId: number, courtName: string, currentStatus?: string) => {
+    const isMaint = (currentStatus || "").toLowerCase() === "maintenance";
+    const nextStatus: "active" | "maintenance" = isMaint ? "active" : "maintenance";
+    try {
+      await adminService.toggleCourtLock(courtId, nextStatus);
+      await refetchCourts();
+      toast.success(
+        nextStatus === "maintenance"
+          ? `🛠️ Đã khóa bảo trì "${courtName}" trên TiDB Cloud (Khách đặt online sẽ bị chặn 409).`
+          : `🔓 Đã mở khóa "${courtName}" hoạt động bình thường trở lại!`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Không thể cập nhật trạng thái bảo trì sân.");
+    }
+  };
 
   const allPickleballCourts = useMemo(() => {
     const rawList = dbCourts && dbCourts.length > 0 ? dbCourts : DEFAULT_ADMIN_COURTS;
@@ -111,6 +127,7 @@ export default function CourtMap() {
       return {
         id: c.id,
         name: c.name,
+        status: c.status || "active",
         cluster,
         type:
           c.type ||
@@ -157,6 +174,11 @@ export default function CourtMap() {
   };
 
   const getSlotDetailedStatus = (courtId: number, timeStr: string) => {
+    const courtObj = allPickleballCourts.find((c) => c.id === courtId);
+    if (courtObj && String((courtObj as any).status || "").toLowerCase() === "maintenance") {
+      return "maintenance";
+    }
+
     // 1. Check local held/locked slots first (Immediate Zero-Latency)
     const localHold = courtHolds.find(
       (h) => h.courtId === courtId && h.time === timeStr && h.date === dateStr
@@ -198,6 +220,14 @@ export default function CourtMap() {
   };
 
   const handleSlotClick = (courtId: number, courtName: string, time: string, status: string, price: number) => {
+    const courtObj = allPickleballCourts.find((c) => c.id === courtId);
+    if (courtObj && String((courtObj as any).status || "").toLowerCase() === "maintenance") {
+      if (confirm(`Sân "${courtName}" đang ở trạng thái BẢO TRÌ trên hệ thống. Bạn có muốn mở khóa sân hoạt động lại không?`)) {
+        handleToggleCourtMaintenance(courtId, courtName, "maintenance");
+      }
+      return;
+    }
+
     if (status === "expired") {
       toast.info("Khung giờ này đã quá thời gian thi đấu.");
       return;
@@ -468,7 +498,7 @@ export default function CourtMap() {
 
         {/* Navigation & Controls Toolbar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {[
               { id: "day", label: "Theo Ngày" },
               { id: "week", label: "Theo Tuần (7 Ngày)" },
@@ -589,8 +619,9 @@ export default function CourtMap() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  <th className="py-3.5 px-4 min-w-[210px] w-[210px] sticky left-0 bg-slate-100 border-r border-slate-300 z-20 shadow-md">
-                    Tên Sân Pickleball / Giờ
+                  <th className="py-3 px-2.5 sm:py-3.5 sm:px-4 min-w-[140px] w-[140px] sm:min-w-[230px] sm:w-[230px] sticky left-0 bg-slate-100 border-r border-slate-300 z-20 shadow-md">
+                    <span className="hidden sm:inline">Tên Sân Pickleball / Giờ</span>
+                    <span className="sm:hidden">Sân / Giờ</span>
                   </th>
                   {timeHeaders.map((time) => (
                     <th
@@ -616,10 +647,28 @@ export default function CourtMap() {
 
                   return (
                     <tr key={court.id} className="hover:bg-slate-50/60">
-                      <td className="py-4 px-4 font-bold text-slate-900 sticky left-0 bg-white border-r border-slate-200 z-20 shadow-md min-w-[210px] w-[210px]">
-                        <div className="flex items-center gap-2">
-                          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotColor}`} />
-                          <span className="text-sm font-bold text-slate-900 truncate">{cName}</span>
+                      <td className="py-3 px-2.5 sm:py-4 sm:px-4 font-bold text-slate-900 sticky left-0 bg-white border-r border-slate-200 z-20 shadow-md min-w-[140px] w-[140px] sm:min-w-[230px] sm:w-[230px]">
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotColor}`} />
+                            <span className="text-xs sm:text-sm font-bold text-slate-900 truncate" title={cName}>{cName}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCourtMaintenance(court.id, cName, (court as any).status)}
+                            title={
+                              String((court as any).status || "").toLowerCase() === "maintenance"
+                                ? "Mở khóa bảo trì sân"
+                                : "Khóa bảo trì toàn sân (lưu DB)"
+                            }
+                            className={`p-1 rounded-lg border text-[10px] font-bold shrink-0 transition-colors cursor-pointer ${
+                              String((court as any).status || "").toLowerCase() === "maintenance"
+                                ? "bg-rose-100 text-rose-700 border-rose-300 hover:bg-rose-200"
+                                : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200"
+                            }`}
+                          >
+                            <Wrench className="w-3 h-3" />
+                          </button>
                         </div>
                       </td>
 
@@ -722,6 +771,84 @@ export default function CourtMap() {
           </div>
         )}
 
+        {viewMode === "week" && (
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Lịch Tổng Quan 7 Ngày Kế Tiếp ({pickleballCourts.length} Sân)</h3>
+                <p className="text-xs text-slate-500">Bấm vào bất kỳ ngày nào bên dưới để mở chi tiết ma trận 18 khung giờ (05:00 – 22:00)</p>
+              </div>
+              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-xs">
+                Tự động sinh lịch 7 ngày GMT+7
+              </Badge>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
+              {quickDaysList.map((dItem, idx) => {
+                const isCurr = isSameDay(selectedDate, dItem.date);
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate(dItem.date);
+                      setViewMode("day");
+                    }}
+                    className={`p-4 rounded-2xl border text-left transition-all cursor-pointer space-y-2 ${
+                      isCurr
+                        ? "border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500"
+                        : "border-slate-200 bg-[#FAF8F5]/60 hover:bg-white hover:border-emerald-400"
+                    }`}
+                  >
+                    <div className="text-xs font-extrabold text-slate-900">{dItem.label}</div>
+                    <div className="text-[11px] text-slate-600 space-y-1">
+                      <div>• {pickleballCourts.length} sân hoạt động</div>
+                      <div>• {pickleballCourts.length * timeHeaders.length} ca tiêu chuẩn</div>
+                    </div>
+                    <div className="text-[11px] font-bold text-emerald-700 pt-1">Xem chi tiết ngày →</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {viewMode === "month" && (
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Lịch Đặt Sân 30 Ngày Tới</h3>
+                <p className="text-xs text-slate-500">Chọn một ngày trong tháng để xem và quản lý khung giờ chi tiết của 8 sân</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2.5">
+              {Array.from({ length: 30 }, (_, idx) => {
+                const d = addDays(new Date(), idx);
+                const isCurr = isSameDay(selectedDate, d);
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate(d);
+                      setViewMode("day");
+                    }}
+                    className={`p-3 rounded-2xl border text-center transition-all cursor-pointer ${
+                      isCurr
+                        ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                        : "bg-slate-50 hover:bg-emerald-50 text-slate-800 border-slate-200 hover:border-emerald-300"
+                    }`}
+                  >
+                    <div className={`text-[10px] font-semibold uppercase ${isCurr ? "text-emerald-100" : "text-slate-500"}`}>
+                      {format(d, "EEE", { locale: vi })}
+                    </div>
+                    <div className="text-sm font-black mt-0.5">{format(d, "dd/MM")}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Dialog Khóa Giữ Sân (Đơn lẻ & Hàng loạt có đầy đủ Who, What, Duration) */}
         <HoldSlotDialog
           open={holdDialogOpen}
@@ -730,6 +857,7 @@ export default function CourtMap() {
           onSuccess={(updated) => {
             setCourtHolds(updated);
             setSelectedSlots([]);
+            refetchCourts();
           }}
           onGoToPos={(firstSlot, custName, custPhone) => {
             handleGoToPosFromSlot(firstSlot, custName, custPhone);
@@ -744,6 +872,7 @@ export default function CourtMap() {
           onRelease={(updated) => {
             setCourtHolds(updated);
             setHeldSlotDetail(null);
+            refetchCourts();
           }}
           onGoToPos={(hold) => {
             handleGoToPosFromSlot(

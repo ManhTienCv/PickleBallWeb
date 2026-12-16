@@ -10,15 +10,38 @@ interface CheckoutTimerContextType {
   extendTimer: () => void
 }
 
-const TOTAL_SECONDS = 20 * 60 // 20 minutes = 1200s
+const TOTAL_SECONDS = 10 * 60 // 10 minutes = 600s (synchronized with Backend Hold TTL)
 const STORAGE_KEY = 'pickleball_checkout_expires_at'
+
+function getHoldExpiryMs(): number | null {
+  try {
+    const raw = localStorage.getItem('demopick_current_hold')
+    if (!raw) return null
+    const hold = JSON.parse(raw)
+    const expStr = hold?.expires_at || hold?.expiresAt
+    if (!expStr) return null
+    const ms = new Date(expStr).getTime()
+    return isNaN(ms) ? null : ms
+  } catch {
+    return null
+  }
+}
 
 const getInitialTimerState = () => {
   try {
+    const now = Date.now()
+    const holdExpMs = getHoldExpiryMs()
+    if (holdExpMs !== null) {
+      localStorage.setItem(STORAGE_KEY, String(holdExpMs))
+      const diff = Math.floor((holdExpMs - now) / 1000)
+      return diff > 0
+        ? { seconds: diff, active: true, expired: false }
+        : { seconds: 0, active: false, expired: true }
+    }
+
     const stored = localStorage.getItem(STORAGE_KEY)
     if (stored) {
       const expiresAt = parseInt(stored, 10)
-      const now = Date.now()
       if (!isNaN(expiresAt)) {
         const diff = Math.floor((expiresAt - now) / 1000)
         if (diff > 0) {
@@ -40,12 +63,26 @@ export const CheckoutTimerProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isActive, setIsActive] = useState<boolean>(initial.active)
   const [isExpired, setIsExpired] = useState<boolean>(initial.expired)
 
-  // Start timer: If a session already exists and is unexpired, resume it.
-  // Otherwise create a new 20-minute expiry timestamp in localStorage.
   const startTimer = useCallback(() => {
     try {
-      const stored = localStorage.getItem(STORAGE_KEY)
       const now = Date.now()
+      const holdExpMs = getHoldExpiryMs()
+      if (holdExpMs !== null) {
+        localStorage.setItem(STORAGE_KEY, String(holdExpMs))
+        const diff = Math.floor((holdExpMs - now) / 1000)
+        if (diff > 0) {
+          setSecondsLeft(diff)
+          setIsActive(true)
+          setIsExpired(false)
+        } else {
+          setSecondsLeft(0)
+          setIsActive(false)
+          setIsExpired(true)
+        }
+        return
+      }
+
+      const stored = localStorage.getItem(STORAGE_KEY)
       if (stored) {
         const expiresAt = parseInt(stored, 10)
         if (!isNaN(expiresAt)) {
@@ -59,7 +96,7 @@ export const CheckoutTimerProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
 
-      // Create new 20-minute session
+      // Create new 10-minute session (for shop-only cart without court hold)
       const newExpiresAt = now + TOTAL_SECONDS * 1000
       localStorage.setItem(STORAGE_KEY, newExpiresAt.toString())
       setSecondsLeft(TOTAL_SECONDS)
@@ -70,19 +107,26 @@ export const CheckoutTimerProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [])
 
-  // Reset timer: clear localStorage timestamp and stop
   const resetTimer = useCallback(() => {
     try {
       localStorage.removeItem(STORAGE_KEY)
+      localStorage.removeItem('checkout_timer_expiry')
     } catch {}
     setSecondsLeft(TOTAL_SECONDS)
     setIsActive(false)
     setIsExpired(false)
   }, [])
 
-  // Extend timer: give another 20 minutes from right now
   const extendTimer = useCallback(() => {
     try {
+      // Do not allow fake local extension if tied to an expired backend court Hold
+      const holdExpMs = getHoldExpiryMs()
+      if (holdExpMs !== null && holdExpMs <= Date.now()) {
+        setSecondsLeft(0)
+        setIsActive(false)
+        setIsExpired(true)
+        return
+      }
       const newExpiresAt = Date.now() + TOTAL_SECONDS * 1000
       localStorage.setItem(STORAGE_KEY, newExpiresAt.toString())
       setSecondsLeft(TOTAL_SECONDS)
@@ -95,13 +139,13 @@ export const CheckoutTimerProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [])
 
-  // Real-time calculation against absolute timestamp
   useEffect(() => {
     if (!isActive) return
 
     const tick = () => {
       try {
-        const stored = localStorage.getItem(STORAGE_KEY)
+        const holdExpMs = getHoldExpiryMs()
+        const stored = holdExpMs !== null ? String(holdExpMs) : localStorage.getItem(STORAGE_KEY)
         if (!stored) {
           setIsActive(false)
           return
@@ -132,14 +176,15 @@ export const CheckoutTimerProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => clearInterval(interval)
   }, [isActive])
 
-  // Cross-tab synchronization via storage event
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
-        if (!e.newValue) {
+      if (e.key === STORAGE_KEY || e.key === 'demopick_current_hold') {
+        const holdExpMs = getHoldExpiryMs()
+        const rawExp = holdExpMs !== null ? String(holdExpMs) : localStorage.getItem(STORAGE_KEY)
+        if (!rawExp) {
           resetTimer()
         } else {
-          const expiresAt = parseInt(e.newValue, 10)
+          const expiresAt = parseInt(rawExp, 10)
           const diff = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000))
           if (diff > 0) {
             setSecondsLeft(diff)

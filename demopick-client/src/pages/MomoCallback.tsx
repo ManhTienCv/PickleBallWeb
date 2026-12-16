@@ -94,23 +94,24 @@ export default function MomoCallbackPage() {
     }
 
     const handleVerification = async () => {
-      // Nếu MoMo báo thành công (resultCode == 0 từ MoMo Gateway / Sandbox)
       if (rawResultCode === '0') {
-        // 1. Đồng bộ ngay vào giỏ hàng và danh sách đơn hàng local
-        cartService.clearCart()
-        setStatus('success')
-        toast.success('Xác nhận thanh toán MoMo thành công!')
-
-        if (extractedOrderCode) {
-          orderService.syncLocalOrderPaymentSuccess(extractedOrderCode, rawTransId)
+        const verifyResult = await orderService.verifyMomoPayment(params)
+        if (verifyResult.success) {
+          cartService.clearCart()
+          setStatus('success')
+          toast.success('Xác nhận thanh toán MoMo thành công!')
+          if (extractedOrderCode) {
+            orderService.syncLocalOrderPaymentSuccess(extractedOrderCode, rawTransId)
+          }
+          return
         }
 
-        // 2. Gửi tín hiệu ngầm lên server xác thực nếu kết nối được
-        try {
-          await orderService.verifyMomoPayment(params)
-        } catch (e) {
-          console.warn('Backend verify in background:', e)
-        }
+        setStatus('failed')
+        setErrorMessage(
+          verifyResult.message ||
+            'Chữ ký điện tử HMAC-SHA256 không hợp lệ hoặc giao dịch chưa được MoMo xác nhận.'
+        )
+        return
       } else {
         // Khách hàng hủy giao dịch hoặc thẻ không đủ tiền (resultCode != 0)
         setStatus('failed')
@@ -122,11 +123,11 @@ export default function MomoCallbackPage() {
         }
         setErrorMessage(msg)
 
-        // Hủy đơn hàng và giải phóng ca sân ngay lập tức trên máy chủ
         if (extractedOrderCode) {
           orderService.cancelOrder(extractedOrderCode, msg).catch(() => {})
         }
         localStorage.removeItem('demopick_current_hold')
+        localStorage.removeItem('pickleball_checkout_expires_at')
         localStorage.removeItem('checkout_timer_expiry')
       }
     }

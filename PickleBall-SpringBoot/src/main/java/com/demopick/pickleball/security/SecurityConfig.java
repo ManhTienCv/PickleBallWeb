@@ -1,5 +1,6 @@
 package com.demopick.pickleball.security;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -16,8 +17,11 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 @Configuration
 @EnableWebSecurity
@@ -25,6 +29,9 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @Value("${cors.allowed-origins:https://pickleball-manhtien.vercel.app,https://pickleball-admin-pi.vercel.app,http://localhost:5173,http://localhost:5174}")
+    private String corsAllowedOrigins;
 
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
@@ -56,29 +63,41 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // Permit all preflight OPTIONS requests
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+
                         // Public endpoints
                         .requestMatchers("/api/v1/auth", "/api/v1/auth/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/courts", "/api/v1/courts/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/slots", "/api/v1/slots/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/products", "/api/v1/products/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/products/*/reviews").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/categories", "/api/v1/categories/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/brands", "/api/v1/brands/**").permitAll()
                         .requestMatchers("/api/v1/shipping", "/api/v1/shipping/**").permitAll()
-                        .requestMatchers("/api/v1/user/email", "/api/v1/user/email/**").permitAll()
                         .requestMatchers("/api/v1/webhooks", "/api/v1/webhooks/**").permitAll()
-                        .requestMatchers("/api/v1/payments", "/api/v1/payments/**").permitAll()
+                        .requestMatchers("/api/v1/payments/webhook/**", "/api/v1/payments/momo/verify", "/api/v1/payment/momo/verify").permitAll()
                         .requestMatchers("/api/v1/vouchers", "/api/v1/vouchers/**").permitAll()
-                        .requestMatchers("/api/v1/wishlist", "/api/v1/wishlist/**").permitAll()
-                        .requestMatchers("/api/v1/orders", "/api/v1/orders/**", "/api/orders", "/api/orders/**").permitAll()
-                        .requestMatchers("/api/v1/settings", "/api/v1/settings/**", "/api/settings", "/api/settings/**").permitAll()
-                        .requestMatchers("/api/v1/checkout", "/api/v1/checkout/**").permitAll()
-                        .requestMatchers("/api/v1/booking/hold", "/api/v1/booking/hold/**").permitAll()
-                        .requestMatchers("/api/v1/chat", "/api/v1/chat/**", "/api/v1/user/chat", "/api/v1/user/chat/**").permitAll()
-                        // Admin-only endpoints (reports & user management require ADMIN)
+                        .requestMatchers(HttpMethod.GET, "/api/v1/settings/vietqr", "/api/settings/vietqr").permitAll()
+                        .requestMatchers("/api/v1/chat/**", "/api/v1/user/chat/**").permitAll()
+
+                        // Admin-only endpoints (Reports, User management, Financial/VietQR config, Voucher mutation, Product deletion)
                         .requestMatchers("/api/v1/admin/reports/**", "/api/v1/admin/users/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
-                        // General operations endpoints (courts, POS, orders, chat, vouchers) permit STAFF
-                        .requestMatchers("/api/v1/admin/**").hasAnyRole("ADMIN", "SUPER_ADMIN", "STAFF")
-                        // Other requests require authentication
+                        .requestMatchers("/api/v1/admin/settings/**", "/api/v1/admin/payments/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/admin/vouchers", "/api/v1/admin/vouchers/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/admin/vouchers/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/admin/vouchers/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/v1/admin/products/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+
+                        // Staff & Admin operational endpoints (POS, Court Map, Orders, Check-in, Stock, Reviews, Chat)
+                        .requestMatchers("/api/v1/admin/**", "/api/v1/checkin/**").hasAnyRole("ADMIN", "SUPER_ADMIN", "STAFF")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/orders/*/confirm-payment", "/api/orders/*/confirm-payment").hasAnyRole("ADMIN", "SUPER_ADMIN", "STAFF")
+
+                        // Authenticated Customer/Staff/Admin endpoints
+                        .requestMatchers("/api/v1/booking/hold", "/api/v1/booking/hold/**").authenticated()
+                        .requestMatchers("/api/v1/checkout", "/api/v1/checkout/**").authenticated()
+                        .requestMatchers("/api/v1/orders", "/api/v1/orders/**", "/api/orders", "/api/orders/**").authenticated()
+                        .requestMatchers("/api/v1/wishlist", "/api/v1/wishlist/**").authenticated()
+                        .requestMatchers("/api/v1/user/**").authenticated()
+
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
@@ -89,17 +108,25 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(List.of(
-                "https://pickleball-manhtien.vercel.app",
-                "https://demopick-client.vercel.app",
-                "https://demopick-admin.vercel.app",
-                "https://pickleball-admin-pi.vercel.app",
-                "https://*.vercel.app",
-                "https://*.onrender.com",
-                "http://localhost:*",
-                "http://127.0.0.1:*",
-                "*"
-        ));
+        Set<String> patterns = new LinkedHashSet<>();
+
+        if (corsAllowedOrigins != null && !corsAllowedOrigins.isBlank()) {
+            for (String raw : corsAllowedOrigins.split(",")) {
+                String origin = raw.trim();
+                // Never allow bare "*" wildcard together with allowCredentials(true)
+                if (!origin.isEmpty() && !"*".equals(origin)) {
+                    patterns.add(origin);
+                }
+            }
+        }
+
+        // Always guarantee core production & local development origins are covered
+        patterns.add("https://pickleball-manhtien.vercel.app");
+        patterns.add("https://pickleball-admin-pi.vercel.app");
+        patterns.add("http://localhost:*");
+        patterns.add("http://127.0.0.1:*");
+
+        configuration.setAllowedOriginPatterns(new ArrayList<>(patterns));
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setExposedHeaders(Arrays.asList("X-Trace-Id", "Authorization", "Content-Disposition"));

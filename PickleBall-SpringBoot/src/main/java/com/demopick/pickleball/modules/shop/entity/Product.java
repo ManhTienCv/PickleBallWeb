@@ -137,14 +137,19 @@ public class Product {
     @JsonProperty("image_url")
     public String getImageUrl() {
         if (images != null && !images.isEmpty()) {
-            if (images.startsWith("[\"") && images.contains("\"]")) {
+            String trimmed = images.trim();
+            if (trimmed.startsWith("[\"") && trimmed.contains("\"")) {
                 int start = 2;
-                int end = images.indexOf("\"", start);
+                int end = trimmed.indexOf("\"", start);
                 if (end > start) {
-                    return images.substring(start, end).replace("\\/", "/");
+                    String url = trimmed.substring(start, end).replace("\\/", "/");
+                    if ("/images/pickleball_carbon_technology.png".equals(url) && name != null && name.toLowerCase().contains("vợt")) {
+                        return "/images/pickleball_paddles_collection.jpg";
+                    }
+                    return url;
                 }
-            } else if (images.startsWith("/")) {
-                return images;
+            } else if (trimmed.startsWith("/") || trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("data:image/")) {
+                return trimmed;
             }
         }
         return "/images/pickleball_paddle_joola.jpg";
@@ -152,7 +157,13 @@ public class Product {
 
     @JsonProperty("in_stock")
     public boolean getInStock() {
-        return "active".equalsIgnoreCase(status);
+        if (!"active".equalsIgnoreCase(status)) {
+            return false;
+        }
+        if (variants != null && !variants.isEmpty()) {
+            return variants.stream().anyMatch(v -> v.getStockQuantity() != null && v.getStockQuantity() > 0);
+        }
+        return true;
     }
 
     public LocalDateTime getCreatedAt() { return createdAt; }

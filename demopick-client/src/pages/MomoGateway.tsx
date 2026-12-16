@@ -85,47 +85,51 @@ export default function MomoGatewayPage() {
     setTimeout(() => setCopied(false), 2000)
   }
 
-  // Xử lý Giả lập Thanh toán Thành công (Sandbox)
+  // Chuyển sang Thanh toán VietQR Napas 24/7 khi MoMo Sandbox chặn IP Cloud
+  const handleSwitchToVietQr = () => {
+    navigate(`/payment/vietqr?orderId=${orderCode}&amount=${amount}`, { replace: true })
+  }
+
+  // Xử lý xác thực kết quả MoMo (yêu cầu chữ ký HMAC-SHA256 hợp lệ từ MoMo IPN)
   const handleSimulateSuccess = async () => {
     setIsProcessing(true)
     const transId = 'MOMO_' + Date.now()
     try {
-      toast.loading('Đang xử lý giao dịch qua cổng MoMo Sandbox...', { id: 'momo-proc' })
-
-      // 1. Cập nhật ngay lập tức trạng thái trong localStorage (khách hàng & admin)
-      if (orderCode) {
-        orderService.syncLocalOrderPaymentSuccess(orderCode, transId)
-      }
-
-      // 2. Gửi tín hiệu xác thực lên Server (nếu online)
-      try {
-        await orderService.verifyMomoPayment({
-          orderId: orderCode,
-          resultCode: 0,
-          amount: amount,
-          transId: transId,
-          message: 'Successful.',
-        })
-      } catch (e) {
-        console.warn('Backend sync verify notice:', e)
-      }
+      toast.loading('Đang kiểm tra chữ ký giao dịch MoMo HMAC-SHA256...', { id: 'momo-proc' })
+      const verifyRes = await orderService.verifyMomoPayment({
+        orderId: orderCode,
+        resultCode: 0,
+        amount: amount,
+        transId: transId,
+        message: 'Successful.',
+      })
 
       toast.dismiss('momo-proc')
-      toast.success('Giao dịch MoMo được duyệt thành công!')
+      if (!verifyRes.success) {
+        toast.error(
+          verifyRes.message ||
+            'Máy chủ yêu cầu chữ ký HMAC-SHA256 thật từ MoMo. Vui lòng chuyển sang Quét Mã VietQR.',
+          {
+            duration: 6000,
+            action: {
+              label: 'Chuyển VietQR',
+              onClick: handleSwitchToVietQr,
+            },
+          }
+        )
+        return
+      }
 
-      // 3. Điều hướng về trang kết quả MoMo Callback với mã 0 (Thành công)
+      toast.success('Giao dịch MoMo được xác thực thành công!')
       setTimeout(() => {
         navigate(
           `/payment/momo/callback?partnerCode=MOMOBKUN20180529&orderId=${orderCode}&amount=${amount}&resultCode=0&message=Successful&transId=${transId}`,
           { replace: true }
         )
       }, 300)
-    } catch (err) {
+    } catch (err: any) {
       toast.dismiss('momo-proc')
-      navigate(
-        `/payment/momo/callback?partnerCode=MOMOBKUN20180529&orderId=${orderCode}&amount=${amount}&resultCode=0&message=Successful&transId=${transId}`,
-        { replace: true }
-      )
+      toast.error('Cổng MoMo yêu cầu chữ ký HMAC-SHA256 hợp lệ. Vui lòng chuyển sang VietQR.')
     } finally {
       setIsProcessing(false)
     }
@@ -143,6 +147,7 @@ export default function MomoGatewayPage() {
         console.warn('Lỗi khi hủy đơn hàng:', err)
       } finally {
         localStorage.removeItem('demopick_current_hold')
+        localStorage.removeItem('pickleball_checkout_expires_at')
         localStorage.removeItem('checkout_timer_expiry')
         navigate(
           `/payment/momo/callback?partnerCode=MOMOBKUN20180529&orderId=${orderCode}&amount=${amount}&resultCode=1006&message=Giao+d%E1%BB%8Bch+%C4%91%C3%A3+b%E1%BB%8B+h%E1%BB%A7y+b%E1%BB%9Fi+ng%C6%B0%E1%BB%9Di+d%C3%B9ng`,
@@ -336,16 +341,12 @@ export default function MomoGatewayPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
                 <Button
-                  onClick={handleSimulateSuccess}
+                  onClick={handleSwitchToVietQr}
                   disabled={isProcessing}
-                  className="sm:col-span-8 w-full bg-gradient-to-r from-[#a50064] to-[#d82d8b] hover:from-[#8b0054] hover:to-[#be257a] text-white font-bold rounded-xl h-11 px-3 text-xs sm:text-sm shadow-md shadow-pink-500/20 gap-2 cursor-pointer"
+                  className="sm:col-span-8 w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl h-11 px-3 text-xs sm:text-sm shadow-md shadow-emerald-600/20 gap-2 cursor-pointer"
                 >
-                  {isProcessing ? (
-                    <RefreshCw className="w-4 h-4 animate-spin shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  )}
-                  <span className="truncate">Xác Nhận Đã Thanh Toán (Thành Công)</span>
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Chuyển Sang Quét Mã VietQR Napas 24/7</span>
                 </Button>
 
                 <Button

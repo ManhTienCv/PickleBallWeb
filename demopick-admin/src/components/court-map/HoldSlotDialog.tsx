@@ -24,6 +24,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { adminService } from '@/services/admin.service';
 import {
   SelectedSlotItem,
   HoldType,
@@ -84,12 +85,22 @@ export default function HoldSlotDialog({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!customerName.trim()) {
       toast.error('Vui lòng nhập tên người giữ sân / đơn vị đặt chỗ!');
       return;
+    }
+
+    if (holdType === 'maintenance') {
+      const uniqueCourtIds = Array.from(new Set(slots.map((s) => s.courtId)));
+      try {
+        await Promise.all(uniqueCourtIds.map((cid) => adminService.toggleCourtLock(cid, 'maintenance')));
+      } catch (err: any) {
+        toast.error(err?.message || 'Không thể lưu trạng thái bảo trì sân lên máy chủ.');
+        return;
+      }
     }
 
     const newHoldEntries = slots.map((s) => ({

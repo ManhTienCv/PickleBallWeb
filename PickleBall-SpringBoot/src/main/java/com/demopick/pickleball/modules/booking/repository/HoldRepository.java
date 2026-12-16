@@ -11,9 +11,13 @@ import java.util.Optional;
 @Repository
 public interface HoldRepository extends JpaRepository<Hold, Long> {
 
+    Optional<Hold> findFirstBySlotId(Long slotId);
+
     Optional<Hold> findBySlotIdAndStatusAndExpiresAtAfter(Long slotId, String status, LocalDateTime now);
 
     List<Hold> findByStatusAndExpiresAtBefore(String status, LocalDateTime now);
+
+    List<Hold> findByStatusIgnoreCaseOrExpiresAtBefore(String status, LocalDateTime now);
 
     Optional<Hold> findBySlotIdAndUserIdAndStatus(Long slotId, Long userId, String status);
 

@@ -17,11 +17,13 @@ import PosShiftReportModal from "@/components/pos/PosShiftReportModal";
 import PosQuickRestockModal from "@/components/pos/PosQuickRestockModal";
 import PosStartSessionModal from "@/components/pos/PosStartSessionModal";
 import PosCourtAlertBanner from "@/components/pos/PosCourtAlertBanner";
-import { PosLiveCourtCard } from "@/components/pos/PosLiveCourtCard";
+import { PosLiveCourtCard, calculateLiveCourtDetails } from "@/components/pos/PosLiveCourtCard";
 import { safeSetLocalStorage } from "@/lib/utils";
 
 export interface CartItem {
   variantId: number;
+  productId?: number;
+  courtId?: number;
   productName: string;
   variantName: string;
   price: number;
@@ -32,7 +34,7 @@ export interface CartItem {
 export interface CourtStatusItem {
   id: number;
   name: string;
-  status: "in_use" | "ending" | "available" | "booked";
+  status: "in_use" | "ending" | "available" | "booked" | "maintenance";
   statusLabel: string;
   statusColor: string;
   time: string;
@@ -129,20 +131,17 @@ export default function POS() {
   const [selectedDurationOption, setSelectedDurationOption] = useState<number | null>(null);
   const [isStartingSession, setIsStartingSession] = useState(false);
 
-  // Local session state overrides to provide immediate, zero-latency reactive UI
-  const [localCourtOverrides, setLocalCourtOverrides] = useState<Record<number, Partial<CourtStatusItem>>>(() => {
-    const saved = localStorage.getItem("demopick_pos_court_overrides");
-    return saved ? JSON.parse(saved) : {};
-  });
+  // Local session state overrides (only temporary between user click and next DB poll)
+  const [localCourtOverrides, setLocalCourtOverrides] = useState<Record<number, Partial<CourtStatusItem>>>({});
 
-  useEffect(() => {
-    safeSetLocalStorage("demopick_pos_court_overrides", JSON.stringify(localCourtOverrides));
-  }, [localCourtOverrides]);
-
-  // Court Tab Orders (Ghi nợ nước/đồ ăn vào từng sân đang chơi)
+  // Court Tab Orders (Ghi nợ nước/đồ ăn vào từng sân đang chơi - đồng bộ từ TiDB Cloud)
   const [courtTabOrders, setCourtTabOrders] = useState<Record<number, CartItem[]>>(() => {
-    const saved = localStorage.getItem("demopick_pos_court_tab_orders");
-    return saved ? JSON.parse(saved) : {};
+    try {
+      const saved = localStorage.getItem("demopick_pos_court_tab_orders");
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
   });
 
   // Active serving court (Sân đang được chọn để nạp đồ uống/đồ ăn)
@@ -151,6 +150,25 @@ export default function POS() {
   useEffect(() => {
     safeSetLocalStorage("demopick_pos_court_tab_orders", JSON.stringify(courtTabOrders));
   }, [courtTabOrders]);
+
+  // Đồng bộ tab đồ uống và trạng thái sân trực tiếp từ TiDB Cloud (F5 vẫn giữ nguyên)
+  useEffect(() => {
+    if (!apiCourts || apiCourts.length === 0) return;
+    setLocalCourtOverrides({});
+    setCourtTabOrders((prev) => {
+      const next: Record<number, CartItem[]> = { ...prev };
+      apiCourts.forEach((c: any) => {
+        if (Array.isArray(c.tab_items)) {
+          if (c.tab_items.length > 0) {
+            next[c.id] = c.tab_items;
+          } else if (c.status !== "in_use" && c.status !== "ending") {
+            delete next[c.id];
+          }
+        }
+      });
+      return next;
+    });
+  }, [apiCourts]);
 
   // Dynamic fallback courts matching real database courts
   const defaultCourtStatusList = useMemo((): CourtStatusItem[] => {
@@ -185,16 +203,22 @@ export default function POS() {
         statusColor = "bg-blue-50 text-blue-700 border-blue-300";
         statusLabel = "ĐÃ ĐẶT";
       }
+      if (c.status === "maintenance") {
+        statusColor = "bg-rose-50 text-rose-700 border-rose-300";
+        statusLabel = "BẢO TRÌ";
+      }
 
+      const durMins = c.duration_minutes ?? c.expected_duration_minutes ?? null;
       return {
         ...c,
         statusColor,
         statusLabel,
         rate: c.hourly_rate || (c.id === 5 || c.id === 6 ? 180000 : 140000),
-        hours: c.duration_minutes ? c.duration_minutes / 60 : (c.hours || 1),
+        hours: durMins ? durMins / 60 : (c.hours || 1),
+        expected_duration_minutes: durMins,
         customerName: c.customer_name ?? c.customerName,
         customerPhone: c.customer_phone ?? c.customerPhone,
-        start_time: c.start_time,
+        start_time: c.started_at || c.start_time,
       };
     })
     : defaultCourtStatusList;
@@ -208,12 +232,17 @@ export default function POS() {
   });
 
 
-  const { data: initialProducts = [] } = useQuery({
+  const { data: initialProducts = [], refetch: refetchPosProducts } = useQuery({
     queryKey: ["admin-pos-products"],
     queryFn: adminService.getProducts,
   });
 
   const [productsState, setProductsState] = useState<Product[]>([]);
+  useEffect(() => {
+    if (initialProducts && initialProducts.length > 0) {
+      setProductsState(initialProducts);
+    }
+  }, [initialProducts]);
   const products = productsState.length > 0 ? productsState : initialProducts;
 
   // Reset page when category or search changes
@@ -361,14 +390,13 @@ export default function POS() {
 
 
 
-  const handleExtendCourtDuration = (court: any, extraMinutes: number, e?: React.MouseEvent) => {
+  const handleExtendCourtDuration = async (court: any, extraMinutes: number, e?: React.MouseEvent) => {
     e?.stopPropagation();
     const live = calculateLiveCourtDetails(court);
-    // Base duration: ưu tiên expected_duration_minutes hiện tại, hoặc hours * 60, mặc định 60 phút
     const currentExpected = court.expected_duration_minutes || (court.hours ? Math.round(court.hours * 60) : 60);
-    // Nếu sân đã quá giờ (exactMinutes > currentExpected), gia hạn sẽ cộng từ mốc thời gian hiện tại để khách có thêm thời gian chơi
     const baseDuration = Math.max(currentExpected, live.exactMinutes);
-    const newExpected = baseDuration + extraMinutes;
+    const addToSend = Math.max(extraMinutes, baseDuration + extraMinutes - currentExpected);
+    const newExpected = currentExpected + addToSend;
 
     setLocalCourtOverrides((prev) => ({
       ...prev,
@@ -382,7 +410,15 @@ export default function POS() {
       },
     }));
 
-    toast.success(`⏱️ Đã gia hạn thêm +${extraMinutes} phút cho "${court.name}"! Tổng thời lượng: ${newExpected} phút.`);
+    try {
+      const res = await adminService.extendCourtSession(court.id, addToSend);
+      const serverDur = res?.duration_minutes ?? newExpected;
+      toast.success(`⏱️ Đã gia hạn thêm +${extraMinutes} phút cho "${court.name}" trên hệ thống! Tổng thời lượng: ${serverDur} phút.`);
+      refetchLiveCourts();
+    } catch (err: any) {
+      toast.error(err?.message || "Không thể lưu gia hạn giờ sân lên máy chủ.");
+      refetchLiveCourts();
+    }
   };
 
   const handleToggleServeCourt = (courtId: number, e?: React.MouseEvent) => {
@@ -409,6 +445,9 @@ export default function POS() {
           return item;
         })
         .filter(Boolean) as CartItem[];
+      adminService.saveCourtTabItems(courtId, updated).catch((err) => {
+        console.warn("Lỗi đồng bộ tab đồ uống lên máy chủ:", err);
+      });
       return {
         ...prev,
         [courtId]: updated,
@@ -418,6 +457,10 @@ export default function POS() {
 
   const handleOpenStartSessionModal = (court: any, e?: React.MouseEvent) => {
     e?.stopPropagation();
+    if (court.status === "maintenance") {
+      toast.error(`Sân "${court.name}" đang khóa bảo trì. Vui lòng mở khóa sân tại Sơ đồ sân trước.`);
+      return;
+    }
     setTargetCourtForSession(court);
     setSessionCustomerName("Khách vãng lai");
     setSessionCustomerPhone("");
@@ -433,17 +476,12 @@ export default function POS() {
     const customerPhone = sessionCustomerPhone.trim();
 
     try {
-      await adminService.startCourtSession(targetCourtForSession.id, {
+      const started = await adminService.startCourtSession(targetCourtForSession.id, {
         customer_name: customerName,
         customer_phone: customerPhone,
-        duration_minutes: selectedDurationOption || undefined,
+        duration_minutes: selectedDurationOption || 60,
         hourly_rate: hourlyRate,
       });
-    } catch {
-      // offline / mock fallback
-    } finally {
-      const now = new Date();
-      const startTimeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
 
       setLocalCourtOverrides((prev) => ({
         ...prev,
@@ -451,35 +489,37 @@ export default function POS() {
           status: "in_use",
           statusLabel: "ĐANG CHƠI",
           statusColor: "bg-emerald-50 text-emerald-700 border-emerald-300",
-          start_time: startTimeStr,
-          customer_name: customerName,
-          customerName: customerName,
-          customer_phone: customerPhone,
-          customerPhone: customerPhone,
-          expected_duration_minutes: selectedDurationOption,
+          start_time: started?.started_at || new Date().toISOString(),
+          customerName,
+          customerPhone,
+          expected_duration_minutes: started?.duration_minutes || selectedDurationOption || 60,
           rate: hourlyRate,
           time: "Vừa bắt đầu",
         },
       }));
 
-      toast.success(`Đã bật giờ vào sân "${targetCourtForSession.name}" cho ${customerName}! Đồng hồ tính giờ đã bắt đầu chạy.`);
+      toast.success(`Đã bật giờ vào sân "${targetCourtForSession.name}" cho ${customerName}! Phiên chơi đã được lưu lên hệ thống.`);
       setStartSessionDialogOpen(false);
+      refetchLiveCourts();
+    } catch (err: any) {
+      toast.error(err?.message || "Không thể bật giờ cho sân này.");
+    } finally {
       setIsStartingSession(false);
     }
   };
 
-  const handleStopCourtSession = (court: any, e?: React.MouseEvent) => {
+  const handleStopCourtSession = async (court: any, e?: React.MouseEvent) => {
     e?.stopPropagation();
     const live = calculateLiveCourtDetails(court);
     const durationMins = live.exactMinutes || Math.round((court.hours || 1) * 60);
     const roundedMins = live.roundedMinutes || Math.max(15, Math.ceil(durationMins / 15) * 15);
     const rate = court.rate || (court.id >= 5 ? 180000 : 140000);
-    // Tiền sân khớp chính xác 100% với số tiền tạm tính hiển thị trên Card
     const courtFee = live.currentEstimatedPrice || Math.round((roundedMins / 60) * rate);
     const timeFormatted = live.elapsedTimeStr || `${durationMins} phút`;
 
     const newCourtCartItem: CartItem = {
       variantId: Date.now() + Math.floor(Math.random() * 1000),
+      courtId: court.id,
       productName: `Tiền Sân: ${court.name} (${roundedMins}p)`,
       variantName: `Khung ${timeFormatted} (${roundedMins} phút) | ${court.customerName || court.customer_name || "Khách vãng lai"}`,
       price: courtFee,
@@ -487,10 +527,8 @@ export default function POS() {
       isCourtFee: true,
     };
 
-    // LẤY TẤT CẢ MÓN NƯỚC/BÁNH MÀ SÂN NÀY ĐÃ GỌI TRONG LÚC CHƠI
     const tabItems = courtTabOrders[court.id] || [];
 
-    // XÓA HÓA ĐƠN CŨ ĐÃ IN ĐỂ HIỂN THỊ TRỰC TIẾP HÓA ĐƠN MỚI CỦA SÂN
     setLastPOSReceipt(null);
     localStorage.removeItem("demopick_last_pos_receipt");
 
@@ -499,7 +537,6 @@ export default function POS() {
       return [newCourtCartItem, ...tabItems, ...filteredOut];
     });
 
-    // Xóa tab nợ của sân này sau khi đã gom vào giỏ thanh toán
     setCourtTabOrders((prev) => {
       const copy = { ...prev };
       delete copy[court.id];
@@ -518,7 +555,6 @@ export default function POS() {
       });
     }
 
-    // Reset this court to available ngay lập tức trên UI
     setLocalCourtOverrides((prev) => ({
       ...prev,
       [court.id]: {
@@ -526,23 +562,25 @@ export default function POS() {
         statusLabel: "TRỐNG",
         statusColor: "bg-slate-100 text-slate-500 border-slate-200",
         start_time: undefined,
-        customer_name: null,
         customerName: null,
-        customer_phone: null,
         customerPhone: null,
         time: "Sẵn sàng thi đấu",
         expected_duration_minutes: null,
       },
     }));
 
-    // Gửi API dọn dẹp phiên ở background không block UI
-    adminService.stopCourtSession(court.id, {
-      court_name: court.name,
-      duration_minutes: roundedMins,
-      exact_minutes: durationMins,
-      total_price: courtFee,
-      time_range: `${timeFormatted} (${roundedMins} phút)`,
-    }).catch(() => {});
+    try {
+      await adminService.stopCourtSession(court.id, {
+        court_name: court.name,
+        duration_minutes: roundedMins,
+        exact_minutes: durationMins,
+        total_price: courtFee,
+        time_range: `${timeFormatted} (${roundedMins} phút)`,
+      });
+      refetchLiveCourts();
+    } catch (err: any) {
+      toast.error(err?.message || "Lỗi khi chốt trạng thái sân trên máy chủ.");
+    }
 
     const tabCount = tabItems.reduce((acc, it) => acc + it.quantity, 0);
     const tabSummary = tabCount > 0 ? ` + ${tabCount} món nước/dịch vụ` : "";
@@ -558,41 +596,39 @@ export default function POS() {
     }
 
     setIsCheckingIn(true);
-    let checkInRes: any = null;
     try {
-      checkInRes = await adminService.scanCheckIn(code);
-    } catch {
-      // Fallback
-    }
+      const checkInRes = await adminService.scanCheckIn(code);
+      const matchedCourtId = checkInRes?.court_id ? Number(checkInRes.court_id) : null;
+      const targetCourt = matchedCourtId
+        ? courtStatusList.find((c) => Number(c.id) === matchedCourtId)
+        : null;
 
-    // Find booked court (e.g. Sân C1 VIP) or activate
-    const targetCourt = courtStatusList.find((c) => c.status === "booked") || courtStatusList.find((c) => c.id === 5);
-    if (targetCourt) {
-      const now = new Date();
-      const startTimeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
-      const custName = targetCourt.customerName || checkInRes?.customer_name || "Khách Check-in";
-      const custPhone = targetCourt.customerPhone || checkInRes?.customer_phone || "";
-
-      setLocalCourtOverrides((prev) => ({
-        ...prev,
-        [targetCourt.id]: {
-          status: "in_use",
-          statusLabel: "ĐANG CHƠI",
-          statusColor: "bg-emerald-50 text-emerald-700 border-emerald-300",
-          start_time: startTimeStr,
-          customer_name: custName,
-          customerName: custName,
-          customer_phone: custPhone,
-          customerPhone: custPhone,
-          time: "Vừa check-in",
-        },
-      }));
-      toast.success(`✅ Check-in thành công cho mã #${code}! ${targetCourt.name} đã được kích hoạt giờ chơi.`);
-    } else {
-      toast.success(`✅ Check-in thành công cho mã #${code}! Khách đã vào sân.`);
+      if (targetCourt) {
+        const custName = checkInRes?.customer_name || targetCourt.customerName || "Khách Check-in";
+        const custPhone = checkInRes?.customer_phone || targetCourt.customerPhone || "";
+        setLocalCourtOverrides((prev) => ({
+          ...prev,
+          [targetCourt.id]: {
+            status: "in_use",
+            statusLabel: "ĐANG CHƠI",
+            statusColor: "bg-emerald-50 text-emerald-700 border-emerald-300",
+            start_time: new Date().toISOString(),
+            customerName: custName,
+            customerPhone: custPhone,
+            time: "Vừa check-in",
+          },
+        }));
+        toast.success(`✅ ${checkInRes?.message || `Check-in thành công mã #${code}`} (${targetCourt.name}).`);
+      } else {
+        toast.success(`✅ ${checkInRes?.message || `Check-in thành công cho mã #${code}!`}`);
+      }
+      setQrCodeInput("");
+      refetchLiveCourts();
+    } catch (err: any) {
+      toast.error(err?.message || "Mã vé check-in không tồn tại hoặc đã được sử dụng trước đó!");
+    } finally {
+      setIsCheckingIn(false);
     }
-    setQrCodeInput("");
-    setIsCheckingIn(false);
   };
 
   const handleSelectCourtFromSidebar = (court: CourtStatusItem) => {
@@ -666,6 +702,7 @@ export default function POS() {
             ...currentCourtTab,
             {
               variantId: variant.id,
+              productId: product.id,
               productName: product.name,
               variantName: `${variant.option_name}: ${variant.option_value}`,
               price: variant.price,
@@ -673,13 +710,16 @@ export default function POS() {
             },
           ];
         }
+        adminService.saveCourtTabItems(activeServingCourtId, updated).catch((err) => {
+          console.warn("Lỗi lưu tab món sân lên máy chủ:", err);
+        });
         return {
           ...prev,
           [activeServingCourtId]: updated,
         };
       });
 
-      toast.success(`🥤 Đã thêm 1x "${product.name}" vào tab phục vụ của ${courtName}!`);
+      toast.success(`🥤 Đã thêm 1x "${product.name}" vào tab phục vụ của ${courtName} (đã đồng bộ DB)!`);
       return;
     }
 
@@ -697,6 +737,7 @@ export default function POS() {
         ...prev,
         {
           variantId: variant.id,
+          productId: product.id,
           productName: product.name,
           variantName: `${variant.option_name}: ${variant.option_value}`,
           price: variant.price,
@@ -735,60 +776,46 @@ export default function POS() {
       return;
     }
 
+    const hasCourt = cartItems.some((i) => i.isCourtFee);
+    const finalCustomerName = hasCourt
+      ? (courtCustomer?.name || "Khách Đặt Sân")
+      : (retailCustomerName.trim() || "Khách vãng lai");
+    const finalCustomerPhone = hasCourt
+      ? (courtCustomer?.phone || "")
+      : retailCustomerPhone.trim();
+
+    const courtFeeItem = cartItems.find((i) => i.isCourtFee);
+
     setIsSubmitting(true);
-    setTimeout(() => {
-      setIsSubmitting(false);
-      const newOrderCode = "HD-" + Math.floor(10000 + Math.random() * 90000);
+    try {
+      const posRes = await adminService.posCheckout({
+        customer_name: finalCustomerName,
+        customer_phone: finalCustomerPhone,
+        payment_method: paymentMethod === "cash" ? "cash" : "vietqr",
+        court_id: courtFeeItem?.courtId,
+        notes: hasCourt
+          ? `Thanh toán POS tại sân (${courtCustomer?.courtName || "Cụm sân Pickleball"})`
+          : "Bán lẻ trực tiếp tại quầy POS",
+        items: cartItems.map((item) => ({
+          type: item.isCourtFee ? "court" : "product",
+          variant_id: item.isCourtFee ? undefined : item.variantId,
+          product_id: item.isCourtFee ? undefined : item.productId,
+          court_id: item.courtId,
+          name: item.productName + (item.variantName ? ` (${item.variantName})` : ""),
+          quantity: item.quantity,
+          price: item.price,
+        })),
+      });
+
+      const newOrderCode = posRes.order_code;
+      const serverTotal = posRes.total_amount > 0 ? posRes.total_amount : finalTotalAmount;
 
       if (paymentMethod === "cash") {
-        setShiftCashTotal((prev) => prev + finalTotalAmount);
+        setShiftCashTotal((prev) => prev + serverTotal);
       } else {
-        setShiftTransferTotal((prev) => prev + finalTotalAmount);
+        setShiftTransferTotal((prev) => prev + serverTotal);
       }
       setShiftOrdersCount((prev) => prev + 1);
-
-      // Deduct stock quantity for purchased POS items & sync with Web store
-      const syncedRaw = localStorage.getItem("demopick_synced_products_v3");
-      let currentProductsList = products;
-      if (syncedRaw) {
-        try { currentProductsList = JSON.parse(syncedRaw); } catch { }
-      }
-      const updatedProducts = currentProductsList.map((p) => {
-        let hasModified = false;
-        const updatedVariants = (p.variants || []).map((v) => {
-          const matchedCartItem = cartItems.find(
-            (c) => !c.isCourtFee && (c.variantId === v.id || c.productName.toLowerCase() === p.name.toLowerCase())
-          );
-          if (matchedCartItem) {
-            hasModified = true;
-            const currentQty = v.stock_quantity ?? 15;
-            const newQty = Math.max(0, currentQty - matchedCartItem.quantity);
-            return { ...v, stock_quantity: newQty };
-          }
-          return v;
-        });
-
-        if (hasModified) {
-          const totalStock = updatedVariants.reduce((sum, v) => sum + (v.stock_quantity || 0), 0);
-          return {
-            ...p,
-            in_stock: totalStock > 0,
-            variants: updatedVariants,
-          };
-        }
-        return p;
-      });
-      setProductsState(updatedProducts);
-      safeSetLocalStorage("demopick_synced_products_v3", JSON.stringify(updatedProducts));
-      window.dispatchEvent(new Event("storage"));
-
-      const hasCourt = cartItems.some((i) => i.isCourtFee);
-      const finalCustomerName = hasCourt
-        ? (courtCustomer?.name || "Khách Đặt Sân")
-        : (retailCustomerName.trim() || "Khách vãng lai");
-      const finalCustomerPhone = hasCourt
-        ? (courtCustomer?.phone || "")
-        : retailCustomerPhone.trim();
 
       const receiptData = {
         code: newOrderCode,
@@ -796,9 +823,9 @@ export default function POS() {
         customerPhone: finalCustomerPhone,
         staffName: user?.name || "Lễ tân quầy",
         items: [...cartItems],
-        subtotal: subtotalAmount,
+        subtotal: serverTotal,
         discount: 0,
-        total: finalTotalAmount,
+        total: serverTotal,
         paymentMethod: paymentMethod === "cash" ? "Tiền mặt tại quầy" : "Chuyển khoản VietQR",
         time: `${new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })} ${new Date().toLocaleDateString("vi-VN")}`,
       };
@@ -806,77 +833,47 @@ export default function POS() {
       safeSetLocalStorage("demopick_last_pos_receipt", JSON.stringify(receiptData));
       setPosReceiptModalOpen(true);
 
-      // Persist POS order to system orders list
-      try {
-        const todayStr = new Date().toISOString().split("T")[0];
-        const timeStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-        const courtFeeItem = cartItems.find((i) => i.isCourtFee);
-        const newPosOrder = {
-          code: newOrderCode,
-          customerName: finalCustomerName,
-          customerPhone: finalCustomerPhone,
-          staffName: user?.name || "Lễ tân quầy",
-          type: "POS Quầy",
-          posCategory: hasCourt ? "court_service" : "retail",
-          totalAmount: finalTotalAmount,
-          paymentMethod: paymentMethod === "cash" ? "Tiền mặt" : "VietQR",
-          status: "PAID",
-          createdAt: `${todayStr} ${timeStr}`,
-          dateStr: todayStr,
-          shippingAddress: hasCourt ? "Sân thi đấu tại chỗ" : "Mua hàng trực tiếp tại quầy",
-          courtInfo: hasCourt ? {
-            courtName: courtCustomer?.courtName || courtFeeItem?.productName?.replace("Tiền Sân: ", "") || "Sân Pickleball",
-            timeRange: courtFeeItem?.variantName || "Giờ thi đấu",
-          } : undefined,
-          items: cartItems.map((c, idx) => ({
-            id: c.variantId || idx + 1,
-            name: c.productName + (c.variantName ? ` (${c.variantName})` : ""),
-            qty: c.quantity,
-            price: c.price,
-          })),
-        };
-        const savedOrdersRaw = localStorage.getItem("demopick_orders_admin");
-        const existingOrders = savedOrdersRaw ? JSON.parse(savedOrdersRaw) : [];
-        const updatedOrders = [newPosOrder, ...(Array.isArray(existingOrders) ? existingOrders : [])];
-        safeSetLocalStorage("demopick_orders_admin", JSON.stringify(updatedOrders));
-        window.dispatchEvent(new Event("storage"));
-      } catch {}
+      await Promise.all([refetchPosProducts(), refetchLiveCourts()]);
 
-      toast.success(`Thanh toán hóa đơn #${newOrderCode} (${new Intl.NumberFormat("vi-VN").format(finalTotalAmount)}đ) thành công! Tồn kho POS & Web đã đồng bộ tự động.`, {
-        duration: 5000,
-      });
+      toast.success(
+        `Thanh toán hóa đơn #${newOrderCode} (${new Intl.NumberFormat("vi-VN").format(serverTotal)}đ) đã lưu thành công lên TiDB Cloud!`,
+        { duration: 5000 }
+      );
       setCartItems([]);
       setCourtCustomer(null);
-    }, 600);
+    } catch (err: any) {
+      toast.error(err?.message || "Thanh toán hóa đơn POS thất bại. Vui lòng kiểm tra lại tồn kho.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleQuickRestockSubmit = (e: React.FormEvent) => {
+  const handleQuickRestockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickRestockProduct) return;
 
     const addNum = Number(quickRestockQty);
     if (addNum <= 0) return;
 
-    const updated = products.map((p) => {
-      if (p.id === quickRestockProduct.id) {
-        const updatedVariants = p.variants.map((v) => ({
-          ...v,
-          stock_quantity: v.stock_quantity + addNum,
-        }));
-        return { ...p, in_stock: true, variants: updatedVariants };
-      }
-      return p;
-    });
-
-    setProductsState(updated);
-    localStorage.setItem("demopick_synced_products_v3", JSON.stringify(updated));
-    window.dispatchEvent(new Event("storage"));
-    const nowTimeStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-    toast.success(
-      `Lễ tân ${user?.name || "Phạm Văn Đức"} đã nhập thêm +${addNum} "${quickRestockProduct.name}" vào quầy POS lúc ${nowTimeStr}! Nhật ký hệ thống đã được ghi nhận.`,
-      { duration: 5000 }
-    );
-    setQuickRestockProduct(null);
+    try {
+      const targetVariantId = quickRestockProduct.variants?.[0]?.id;
+      await adminService.adjustStock(
+        quickRestockProduct.id,
+        addNum,
+        "in",
+        `Lễ tân ${user?.name || "Ca trực"} nhập nhanh quầy POS`,
+        targetVariantId
+      );
+      await refetchPosProducts();
+      const nowTimeStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+      toast.success(
+        `Đã nhập thêm +${addNum} "${quickRestockProduct.name}" vào cơ sở dữ liệu lúc ${nowTimeStr}!`,
+        { duration: 5000 }
+      );
+      setQuickRestockProduct(null);
+    } catch (err: any) {
+      toast.error(err?.message || "Không thể nhập kho mặt hàng này.");
+    }
   };
 
   const shiftTotalSum = shiftCashTotal + shiftTransferTotal;
@@ -885,8 +882,8 @@ export default function POS() {
     <AppLayout
       noScroll
       title="Bán Hàng POS Quầy Lễ Tân"
-      actions={
-        <div className="flex items-center gap-2">
+      headerRight={
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {lastPOSReceipt && (
             <Button
               size="sm"
@@ -918,9 +915,9 @@ export default function POS() {
         </div>
       }
     >
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1 min-h-0 h-full overflow-hidden">
-        {/* CỘT 1 (BÊN TRÁI PHÍA NGOÀI - 3 COLS): DANH SÁCH SÂN TRẠNG THÁI THỜI GIAN THỰC (CUỘN RIÊNG TẠI ĐÂY) */}
-        <div className="lg:col-span-3 flex flex-col min-h-0 h-full space-y-2">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 flex-1 lg:min-h-0 lg:h-full lg:overflow-hidden">
+        {/* CỘT 1 (BÊN TRÁI PHÍA NGOÀI - 3 COLS): DANH SÁCH SÂN TRẠNG THÁI THỜI GIAN THỰC */}
+        <div className="lg:col-span-3 flex flex-col max-h-[460px] lg:max-h-none lg:min-h-0 lg:h-full space-y-2">
           <div className="flex items-center justify-between shrink-0">
             <h3 className="font-bold text-slate-900 text-xs uppercase flex items-center gap-1.5">
               DANH SÁCH SÂN
@@ -986,7 +983,7 @@ export default function POS() {
         </div>
 
         {/* CỘT 2 (Ở GIỮA - 6 COLS): KHOẢNG GIỮA CÓ PHÂN TRANG VÀ LƯỚI SẢN PHẨM */}
-        <div className="lg:col-span-6 flex flex-col min-h-0 h-full space-y-2.5">
+        <div className="lg:col-span-6 flex flex-col lg:min-h-0 lg:h-full space-y-2.5">
           {/* Active Serving Court Banner */}
           {activeServingCourtId !== null && (
             <div className="bg-gradient-to-r from-amber-500 to-amber-600 text-white px-3.5 py-2 rounded-xl shadow-xs flex items-center justify-between shrink-0 animate-in fade-in duration-200">
@@ -1156,9 +1153,9 @@ export default function POS() {
         </div>
 
         {/* CỘT 3 (BÊN PHẢI - 3 COLS): HÓA ĐƠN POS TICKET CHUẨN */}
-        <div className="lg:col-span-3 flex flex-col min-h-0 h-full">
-          <Card className="p-3.5 border-slate-200 bg-white shadow-sm flex flex-col min-h-0 h-full justify-between">
-            <div className="flex flex-col min-h-0 flex-1 space-y-2.5 overflow-hidden">
+        <div className="lg:col-span-3 flex flex-col lg:min-h-0 lg:h-full">
+          <Card className="p-3.5 border-slate-200 bg-white shadow-sm flex flex-col lg:min-h-0 lg:h-full justify-between">
+            <div className="flex flex-col lg:min-h-0 flex-1 space-y-2.5 lg:overflow-hidden">
               <div className="flex items-center justify-between border-b pb-2 shrink-0">
                 <h3 className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
                   Hóa đơn

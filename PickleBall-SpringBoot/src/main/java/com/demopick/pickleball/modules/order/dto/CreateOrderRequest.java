@@ -1,5 +1,6 @@
 package com.demopick.pickleball.modules.order.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.math.BigDecimal;
 import java.util.List;
@@ -121,7 +122,16 @@ public class CreateOrderRequest {
         private Long id;
 
         @JsonProperty("product_id")
+        @JsonAlias({"productId", "product_id"})
         private Long productId;
+
+        @JsonProperty("variant_id")
+        @JsonAlias({"variantId", "variant_id"})
+        private Long variantId;
+
+        @JsonProperty("item_type")
+        @JsonAlias({"itemType", "item_type"})
+        private String itemType;
 
         private String name;
         private Integer quantity;
@@ -134,6 +144,12 @@ public class CreateOrderRequest {
 
         public Long getProductId() { return productId; }
         public void setProductId(Long productId) { this.productId = productId; }
+
+        public Long getVariantId() { return variantId; }
+        public void setVariantId(Long variantId) { this.variantId = variantId; }
+
+        public String getItemType() { return itemType; }
+        public void setItemType(String itemType) { this.itemType = itemType; }
 
         public String getName() { return name; }
         public void setName(String name) { this.name = name; }

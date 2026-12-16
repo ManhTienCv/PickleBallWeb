@@ -34,7 +34,7 @@ const SAFE_PLACEHOLDER_IMAGE =
 import { authHelpers } from '@/stores/useAuthStore'
 import { useAuthModalStore } from '@/stores/useAuthModalStore'
 
-// Default color palettes with authentic Pickleball local assets
+// Default color palettes with authentic Pickleball local assets (only used for Paddles)
 const DEFAULT_COLOR_VARIANTS = [
   {
     name: 'Đen Carbon Pro',
@@ -47,13 +47,8 @@ const DEFAULT_COLOR_VARIANTS = [
     image: '/images/pickleball_paddle_balls.jpg',
   },
   {
-    name: 'Carbon Raw T700',
-    hex: '#334155',
-    image: '/images/pickleball_carbon_technology.png',
-  },
-  {
-    name: 'Trắng Bạc Titan',
-    hex: '#e2e8f0',
+    name: 'Xanh Dương Tour S2',
+    hex: '#2563eb',
     image: '/images/pickleball_paddles_collection.jpg',
   },
 ]
@@ -309,8 +304,8 @@ export default function ProductDetail() {
   const fullVariantLabel = isPaddle
     ? `${selectedThickness} • ${selectedColor.name}`
     : isApparel
-      ? `Size ${selectedSize} • ${selectedColor.name}`
-      : selectedColor.name
+      ? `Size ${selectedSize}${selectedVariant?.color ? ` • ${selectedVariant.color}` : ''}`
+      : selectedVariant?.option_value || selectedVariant?.color || 'Tiêu chuẩn'
 
   const handleAddToCart = () => {
     if (!authHelpers.isAuthenticated()) {
@@ -386,44 +381,74 @@ export default function ProductDetail() {
                 </Badge>
               )}
 
-              {/* Tag Màu Đang Xem */}
-              <div className="absolute bottom-4 left-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-slate-900 dark:text-slate-100 text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-border shadow-sm flex items-center gap-2">
-                <span
-                  className="w-3.5 h-3.5 rounded-full border border-slate-300 dark:border-slate-600 inline-block shrink-0 shadow-sm"
-                  style={{ backgroundColor: selectedColor.hex }}
-                />
-                <span>Màu: {selectedColor.name}</span>
-              </div>
+              {/* Tag Màu / Phân Loại Đang Xem */}
+              {isPaddle && (
+                <div className="absolute bottom-4 left-4 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md text-slate-900 dark:text-slate-100 text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200/80 dark:border-border shadow-sm flex items-center gap-2">
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border border-slate-300 dark:border-slate-600 inline-block shrink-0 shadow-sm"
+                    style={{ backgroundColor: selectedColor.hex }}
+                  />
+                  <span>Màu: {selectedColor.name}</span>
+                </div>
+              )}
             </div>
 
             {/* Thumbnail Gallery Click Để Đổi Ảnh */}
-            <div className="grid grid-cols-4 gap-2.5">
-              {DEFAULT_COLOR_VARIANTS.map((item) => (
-                <button
-                  key={item.name}
-                  onClick={() => handleColorSelect(item)}
-                  className={`aspect-square rounded-xl overflow-hidden border-2 transition-all relative cursor-pointer ${selectedColor.name === item.name
-                    ? 'border-emerald-600 dark:border-emerald-500 ring-2 ring-emerald-600/40 shadow-sm'
-                    : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-500 opacity-80 hover:opacity-100'
-                    }`}
-                >
-                  <img
-                    src={item.image}
-                    alt={item.name}
-                    onError={(e) => {
-                      const target = e.currentTarget
-                      target.onerror = null
-                      target.src = SAFE_PLACEHOLDER_IMAGE
-                    }}
-                    className="w-full h-full object-cover"
-                  />
-                  <span
-                    className="absolute bottom-1 right-1 w-3 h-3 rounded-full border border-white dark:border-slate-800 shadow-sm"
-                    style={{ backgroundColor: item.hex }}
-                  />
-                </button>
-              ))}
-            </div>
+            {isPaddle ? (
+              <div className="grid grid-cols-3 gap-2.5">
+                {DEFAULT_COLOR_VARIANTS.map((item) => (
+                  <button
+                    key={item.name}
+                    onClick={() => handleColorSelect(item)}
+                    className={`aspect-square rounded-xl overflow-hidden border-2 transition-all relative cursor-pointer ${selectedColor.name === item.name
+                      ? 'border-emerald-600 dark:border-emerald-500 ring-2 ring-emerald-600/40 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-500 opacity-80 hover:opacity-100'
+                      }`}
+                  >
+                    <img
+                      src={item.image}
+                      alt={item.name}
+                      onError={(e) => {
+                        const target = e.currentTarget
+                        target.onerror = null
+                        target.src = SAFE_PLACEHOLDER_IMAGE
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                    <span
+                      className="absolute bottom-1 right-1 w-3 h-3 rounded-full border border-white dark:border-slate-800 shadow-sm"
+                      style={{ backgroundColor: item.hex }}
+                    />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              product.gallery && product.gallery.length > 1 && (
+                <div className="grid grid-cols-4 gap-2.5">
+                  {product.gallery.map((imgUrl, idx) => (
+                    <button
+                      key={`${imgUrl}-${idx}`}
+                      onClick={() => setActiveImage(imgUrl)}
+                      className={`aspect-square rounded-xl overflow-hidden border-2 transition-all relative cursor-pointer ${activeImage === imgUrl
+                        ? 'border-emerald-600 dark:border-emerald-500 ring-2 ring-emerald-600/40 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 opacity-80 hover:opacity-100'
+                        }`}
+                    >
+                      <img
+                        src={imgUrl}
+                        alt={`${product.name} ${idx + 1}`}
+                        onError={(e) => {
+                          const target = e.currentTarget
+                          target.onerror = null
+                          target.src = SAFE_PLACEHOLDER_IMAGE
+                        }}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )
+            )}
 
             {/* Guarantees Bar */}
             <div className="grid grid-cols-3 gap-2 p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl text-[11px] font-bold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-border text-center">
@@ -485,44 +510,77 @@ export default function ProductDetail() {
                 </Badge>
               </div>
 
-              {/* 1. BỘ CHỌN MÀU SẮC */}
-              <div className="space-y-2 pt-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider flex items-center gap-1.5">
-                    <Palette className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    <span>Màu Sắc: </span>
-                    <strong className="text-emerald-700 dark:text-emerald-400 normal-case font-extrabold">
-                      {selectedColor.name}
-                    </strong>
-                  </label>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                    (Nhấn để đổi ảnh sản phẩm)
-                  </span>
-                </div>
+              {/* 1. BỘ CHỌN MÀU SẮC (VỢT) HOẶC QUY CÁCH BIẾN THỂ */}
+              {isPaddle ? (
+                <div className="space-y-2 pt-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider flex items-center gap-1.5">
+                      <Palette className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>Màu Sắc: </span>
+                      <strong className="text-emerald-700 dark:text-emerald-400 normal-case font-extrabold">
+                        {selectedColor.name}
+                      </strong>
+                    </label>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                      (Nhấn để đổi ảnh sản phẩm)
+                    </span>
+                  </div>
 
-                <div className="flex flex-wrap gap-2.5">
-                  {DEFAULT_COLOR_VARIANTS.map((color) => {
-                    const isCurrent = selectedColor.name === color.name
-                    return (
-                      <button
-                        key={color.name}
-                        onClick={() => handleColorSelect(color)}
-                        className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition-colors duration-150 cursor-pointer ${isCurrent
-                          ? 'border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/80 text-emerald-900 dark:text-emerald-200 shadow-sm ring-1 ring-emerald-500'
-                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-500'
-                          }`}
-                      >
-                        <span
-                          className="w-4 h-4 rounded-full border border-slate-300 dark:border-slate-600 shrink-0 shadow-sm"
-                          style={{ backgroundColor: color.hex }}
-                        />
-                        <span>{color.name}</span>
-                        {isCurrent && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ml-1" />}
-                      </button>
-                    )
-                  })}
+                  <div className="flex flex-wrap gap-2.5">
+                    {DEFAULT_COLOR_VARIANTS.map((color) => {
+                      const isCurrent = selectedColor.name === color.name
+                      return (
+                        <button
+                          key={color.name}
+                          onClick={() => handleColorSelect(color)}
+                          className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold border transition-colors duration-150 cursor-pointer ${isCurrent
+                            ? 'border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/80 text-emerald-900 dark:text-emerald-200 shadow-sm ring-1 ring-emerald-500'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-500'
+                            }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full border border-slate-300 dark:border-slate-600 shrink-0 shadow-sm"
+                            style={{ backgroundColor: color.hex }}
+                          />
+                          <span>{color.name}</span>
+                          {isCurrent && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 ml-1" />}
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                product.variants && product.variants.length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <label className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider flex items-center gap-1.5">
+                      <Layers className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <span>Phân Loại / Quy Cách:</span>
+                      <strong className="text-emerald-700 dark:text-emerald-400 normal-case font-extrabold">
+                        {selectedVariant?.option_value || selectedVariant?.color || 'Tiêu chuẩn'}
+                      </strong>
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {product.variants.map((v) => {
+                        const isCurrent = selectedVariant?.id === v.id
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => setSelectedVariant(v)}
+                            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors duration-150 cursor-pointer ${isCurrent
+                              ? 'border-emerald-600 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/80 text-emerald-900 dark:text-emerald-200 shadow-sm ring-1 ring-emerald-500'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-slate-300'
+                              }`}
+                          >
+                            <span>{v.option_value || v.color || v.sku}</span>
+                            {isCurrent && <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )
+              )}
 
               {/* 2. BỘ CHỌN ĐỘ DÀY (NẾU LÀ VỢT) HOẶC SIZE (NẾU LÀ QUẦN ÁO) */}
               {isPaddle && (
@@ -702,16 +760,31 @@ export default function ProductDetail() {
           {activeTab === 'desc' && (
             <div className="space-y-4 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed font-normal">
               <p>
-                Sản phẩm <strong className="text-slate-900 dark:text-slate-100 font-bold">{product.name}</strong> được kiểm định nghiêm ngặt về
-                chất lượng, phù hợp cho cả tập luyện phong trào và thi đấu chuyên nghiệp.
-                Đồng bộ tồn kho thời gian thực giữa bán trực tiếp tại quầy POS và thanh
-                toán online qua website.
+                {product.description || (
+                  <>
+                    Sản phẩm <strong className="text-slate-900 dark:text-slate-100 font-bold">{product.name}</strong> được kiểm định nghiêm ngặt về chất lượng, phù hợp cho tập luyện và thi đấu chuyên nghiệp tại hệ thống sân DemoPick.
+                  </>
+                )}
               </p>
-              <ul className="list-disc pl-5 space-y-2 text-slate-700 dark:text-slate-300">
-                <li>Công nghệ viền đúc nguyên khối chống va đập và bảo vệ thảm sân.</li>
-                <li>Lõi Polypropylene Honeycomb giảm chấn động cổ tay hiệu quả.</li>
-                <li>Cán vợt bọc lớp da đục lỗ hút mồ hôi êm ái chống trơn trượt.</li>
-              </ul>
+              {isPaddle ? (
+                <ul className="list-disc pl-5 space-y-2 text-slate-700 dark:text-slate-300">
+                  <li>Công nghệ viền đúc nguyên khối chống va đập và bảo vệ thảm sân.</li>
+                  <li>Lõi Polypropylene Honeycomb giảm chấn động cổ tay hiệu quả.</li>
+                  <li>Cán vợt bọc lớp da đục lỗ hút mồ hôi êm ái chống trơn trượt.</li>
+                </ul>
+              ) : isApparel ? (
+                <ul className="list-disc pl-5 space-y-2 text-slate-700 dark:text-slate-300">
+                  <li>Chất liệu vải kỹ thuật Polyester Spandex co giãn 4 chiều, thoát ẩm nhanh cho vận động cường độ cao.</li>
+                  <li>Form thể thao năng động, đường may phẳng hạn chế ma sát khi bứt tốc ngang trên sân.</li>
+                  <li>Đồng bộ tồn kho thực tế giữa quầy Pro-Shop tại sân và hệ thống đặt hàng trực tuyến.</li>
+                </ul>
+              ) : (
+                <ul className="list-disc pl-5 space-y-2 text-slate-700 dark:text-slate-300">
+                  <li>Sản phẩm chính hãng phân phối tại hệ thống Câu lạc bộ Pickleball DemoPick.</li>
+                  <li>Đáp ứng tiêu chuẩn tập luyện và thi đấu thể thao chuyên nghiệp.</li>
+                  <li>Đồng bộ tồn kho thời gian thực giữa quầy POS lễ tân và đơn đặt trực tuyến.</li>
+                </ul>
+              )}
             </div>
           )}
 
@@ -719,10 +792,18 @@ export default function ProductDetail() {
           {activeTab === 'specs' && (
             <TechnicalSpecsTable
               specs={{
-                origin: product.brand?.name || 'JOOLA / Selkirk',
-                material: product.specs?.material || 'T700 Raw Carbon Fiber 3S',
-                thickness: selectedThickness || '16mm Polypropylene Honeycomb',
-                weight: product.specs?.weight || '230g ± 5g (Standard Middleweight)',
+                origin: product.specs?.origin || product.brand?.name || 'Chính hãng DemoPick',
+                material:
+                  product.specs?.material ||
+                  (isPaddle
+                    ? 'T700 Raw Carbon Fiber'
+                    : isApparel
+                      ? 'Polyester Spandex Co Giãn 4 Chiều'
+                      : 'Tiêu chuẩn thể thao chuyên dụng'),
+                thickness:
+                  product.specs?.thickness ||
+                  (isPaddle ? `${selectedThickness} Polypropylene Honeycomb` : selectedVariant?.option_value || 'Tiêu chuẩn'),
+                weight: product.specs?.weight || selectedVariant?.weight || 'Tiêu chuẩn nhà sản xuất',
                 usapa_certified: product.specs?.usapa_certified !== false,
               }}
             />

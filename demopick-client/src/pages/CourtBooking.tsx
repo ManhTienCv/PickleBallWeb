@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { bookingService, Hold, BookingGrid, HoldTimerToast, MOCK_COURTS, generateMockSlots } from '@/features/booking'
+import { bookingService, Hold, BookingGrid, HoldTimerToast, MOCK_COURTS } from '@/features/booking'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -126,11 +126,28 @@ export default function CourtBooking() {
       setCurrentHold(enrichedHold)
       try {
         localStorage.setItem('demopick_current_hold', JSON.stringify(enrichedHold))
+        if (enrichedHold.expires_at) {
+          const expiresMs = new Date(enrichedHold.expires_at).getTime()
+          if (!isNaN(expiresMs)) {
+            localStorage.setItem('pickleball_checkout_expires_at', String(expiresMs))
+          }
+        }
       } catch { }
       toast.success(`Đã tạm giữ ${selectedSlotIds.length} khung giờ thành công trong 10 phút!`)
       refetch()
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Không thể tạm giữ sân. Khung giờ có thể vừa bị giữ.')
+      if (err?.response?.status === 401) {
+        toast.info('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tạm giữ sân.')
+        useAuthModalStore.getState().openLogin()
+      } else {
+        const msg =
+          err?.response?.data?.message ||
+          err?.response?.data?.error?.message ||
+          err?.message ||
+          'Không thể tạm giữ sân. Khung giờ có thể vừa bị giữ hoặc sân đang bảo trì.'
+        toast.error(msg)
+      }
+      refetch()
     } finally {
       setIsHolding(false)
     }
@@ -249,19 +266,19 @@ export default function CourtBooking() {
                 <MapPin className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
                 <div>
                   <div className="font-bold text-slate-900 dark:text-slate-100 text-xs sm:text-sm">Địa chỉ cụm sân:</div>
-                  <div className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm font-medium">Số xx Trần Duy Hưng, Q. Cầu Giấy, Hà Nội</div>
+                  <div className="text-slate-600 dark:text-slate-300 text-xs sm:text-sm font-medium">Số 188 Nguyễn Văn Cừ, Q. Long Biên, Hà Nội</div>
                 </div>
               </div>
 
               {/* Opening Hours & Hotline */}
-              <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-border text-xs sm:text-sm">
+              <div className="flex items-center justify-between flex-wrap gap-2 pt-1.5 border-t border-slate-100 dark:border-border text-xs sm:text-sm">
                 <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-medium">
                   <Clock className="h-4 w-4 text-sky-500" />
                   <span>Mở cửa: <strong className="text-slate-900 dark:text-slate-100">05:00 – 23:00</strong></span>
                 </div>
                 <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-medium">
                   <Phone className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>Hotline: <strong className="text-emerald-600 dark:text-emerald-400">0888888888</strong></span>
+                  <span>Hotline: <strong className="text-emerald-600 dark:text-emerald-400">1900 8888</strong></span>
                 </div>
               </div>
 
@@ -283,7 +300,7 @@ export default function CourtBooking() {
             {/* Google Maps & Navigation Action */}
             <div className="pt-2.5 border-t border-slate-100 dark:border-border flex items-center gap-2">
               <a
-                href="https://maps.google.com/?q=Tran+Duy+Hung+Cau+Giay+Hanoi"
+                href="https://maps.google.com/?q=188+Nguyen+Van+Cu+Long+Bien+Hanoi"
                 target="_blank"
                 rel="noreferrer"
                 className="flex-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-center py-2 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-colors"
@@ -292,7 +309,7 @@ export default function CourtBooking() {
                 <span>Chỉ đường Maps</span>
               </a>
               <a
-                href="tel:0888888888"
+                href="tel:19008888"
                 className="bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-3 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-1 transition-colors"
               >
                 <Phone className="h-4 w-4" />
@@ -352,11 +369,11 @@ export default function CourtBooking() {
           </span>
         </div>
         <a
-          href="tel:0987654321"
+          href="tel:19008888"
           className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl text-xs shrink-0 shadow-sm transition-colors cursor-pointer"
         >
           <Phone className="w-3.5 h-3.5" />
-          <span>Hotline: 0987.654.321</span>
+          <span>Hotline: 1900 8888</span>
         </a>
       </div>
 
@@ -449,6 +466,7 @@ export default function CourtBooking() {
           setCurrentHold(null)
           setSelectedSlotIds([])
           localStorage.removeItem('demopick_current_hold')
+          localStorage.removeItem('pickleball_checkout_expires_at')
           toast.error('Hết thời gian giữ sân! Vui lòng chọn lại.')
           refetch()
         }}

@@ -16,6 +16,9 @@ public class GoogleAuthRequest {
     @JsonAlias({"access_token", "accessToken"})
     private String accessToken;
 
+    @JsonAlias({"id_token", "idToken", "credential"})
+    private String idToken;
+
     public GoogleAuthRequest() {}
 
     public String getEmail() { return email; }
@@ -35,4 +38,7 @@ public class GoogleAuthRequest {
 
     public String getAccessToken() { return accessToken; }
     public void setAccessToken(String accessToken) { this.accessToken = accessToken; }
+
+    public String getIdToken() { return idToken; }
+    public void setIdToken(String idToken) { this.idToken = idToken; }
 }

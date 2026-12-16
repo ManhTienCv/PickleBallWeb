@@ -96,7 +96,56 @@ export default function Payments() {
   });
   const [isSavingSetting, setIsSavingSetting] = useState(false);
 
-  // Tải cấu hình VietQR từ Backend & LocalStorage
+  // Tải cấu hình VietQR, giao dịch và các đơn VietQR chờ đối soát từ TiDB Cloud
+  const reloadTransactionsFromDb = async () => {
+    try {
+      const [txs, allOrders] = await Promise.all([
+        adminService.getPaymentTransactions(),
+        adminService.getAdminOrders().catch(() => []),
+      ]);
+
+      const mappedTxs: PaymentTransaction[] = (txs || []).map((t: any) => ({
+        id: t.id ? String(t.id) : (t.transactionId || "TX-" + Date.now()),
+        orderCode: t.orderCode || t.order_code || "",
+        customerName: t.accountName || t.account_name || "Khách Hàng Online",
+        amount: Number(t.amount) || 0,
+        bankName: t.bankName || t.bank_name || "VietinBank",
+        transferContent: t.transferContent || t.transfer_content || t.orderCode || "",
+        status: String(t.status || "").toUpperCase() === "COMPLETED" ? "CONFIRMED_AUTO" : "PENDING",
+        createdAt: t.createdAt ? new Date(t.createdAt).toLocaleString("vi-VN") : new Date().toLocaleString("vi-VN"),
+      }));
+
+      const seenCodes = new Set(mappedTxs.map((m) => m.orderCode).filter(Boolean));
+      const pendingOrderTxs: PaymentTransaction[] = (allOrders || [])
+        .filter((o: any) => {
+          const code = o.orderCode || o.order_code;
+          if (!code || seenCodes.has(code)) return false;
+          const st = String(o.status || "").toLowerCase();
+          if (st === "cancelled" || st === "refunded") return false;
+          const pm = String(o.paymentMethod || o.payment_method || "").toLowerCase();
+          return pm === "vietqr" || pm === "bank_transfer";
+        })
+        .map((o: any) => {
+          const code = o.orderCode || o.order_code;
+          const paid = String(o.paymentStatus || o.payment_status || "").toLowerCase() === "paid";
+          return {
+            id: `ORD-TX-${o.id || code}`,
+            orderCode: code,
+            customerName: o.customerName || o.customer_name || "Khách Hàng VietQR",
+            amount: Number(o.totalAmount ?? o.total_amount ?? 0),
+            bankName: vietQrSetting.bankName || "VietinBank",
+            transferContent: code,
+            status: paid ? "CONFIRMED_MANUAL" : "PENDING",
+            createdAt: o.createdAt ? new Date(o.createdAt).toLocaleString("vi-VN") : new Date().toLocaleString("vi-VN"),
+          };
+        });
+
+      setTransactions([...pendingOrderTxs, ...mappedTxs]);
+    } catch (err) {
+      console.warn("Lỗi tải danh sách giao dịch đối soát:", err);
+    }
+  };
+
   useEffect(() => {
     adminService.getVietQrSetting().then((s) => {
       if (s) {
@@ -104,26 +153,7 @@ export default function Payments() {
         setEditForm(s);
       }
     });
-
-    adminService.getPaymentTransactions().then((txs) => {
-      if (txs && txs.length > 0) {
-        setTransactions((prev) => {
-          const existingCodes = new Set(prev.map((p) => p.orderCode));
-          const mapped: PaymentTransaction[] = txs.map((t: any) => ({
-            id: t.id ? String(t.id) : (t.transactionId || "TX-" + Date.now()),
-            orderCode: t.orderCode || t.order_code,
-            customerName: t.accountName || t.account_name || "Khách Hàng Online",
-            amount: Number(t.amount) || 0,
-            bankName: t.bankName || t.bank_name || "VietinBank",
-            transferContent: t.transferContent || t.transfer_content || t.orderCode,
-            status: t.status === "COMPLETED" ? "CONFIRMED_AUTO" : "PENDING",
-            createdAt: t.createdAt ? new Date(t.createdAt).toLocaleString("vi-VN") : new Date().toLocaleString("vi-VN"),
-          }));
-          const extra = mapped.filter((m) => !existingCodes.has(m.orderCode));
-          return [...extra, ...prev];
-        });
-      }
-    });
+    reloadTransactionsFromDb();
   }, []);
 
   const [transactions, setTransactions] = useState<PaymentTransaction[]>(() => {
@@ -211,45 +241,35 @@ export default function Payments() {
     }
   };
 
-  // Xác nhận đã nhận tiền (Duyệt thu tiền thủ công cho nhân viên quầy)
-  const handleConfirmPayment = (tx: PaymentTransaction) => {
-    const nowTimeStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-    const nowDateStr = new Date().toLocaleDateString("vi-VN");
-
-    // 1. Cập nhật trạng thái giao dịch
-    setTransactions((prev) =>
-      prev.map((t) => (t.id === tx.id ? { ...t, status: "CONFIRMED_MANUAL" } : t))
-    );
-
-    // 2. Thêm vào nhật ký đối soát biến động số dư
-    const newStatement: BankStatementLog = {
-      id: "BS-" + Math.floor(1000 + Math.random() * 9000),
-      time: `${nowDateStr} ${nowTimeStr}`,
-      bankName: tx.bankName,
-      orderCode: tx.orderCode,
-      amount: tx.amount,
-      transferContent: tx.transferContent,
-      matchStatus: "MANUAL",
-    };
-    setBankStatements([newStatement, ...bankStatements]);
-
-    // 3. Đồng bộ trạng thái đơn hàng online nếu có
+  // Xác nhận đã nhận tiền (Duyệt thu tiền thủ công lưu trực tiếp lên TiDB Cloud)
+  const handleConfirmPayment = async (tx: PaymentTransaction) => {
     try {
-      const rawOrders = localStorage.getItem("demopick_online_orders");
-      if (rawOrders) {
-        const parsed = JSON.parse(rawOrders);
-        const updated = parsed.map((o: any) => {
-          if (o.code === tx.orderCode) {
-            return { ...o, payment_status: "paid", status: "confirmed" };
-          }
-          return o;
-        });
-        localStorage.setItem("demopick_online_orders", JSON.stringify(updated));
-        window.dispatchEvent(new Event("storage"));
-      }
-    } catch { }
+      await adminService.confirmOrderPayment(tx.orderCode);
+      const nowTimeStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+      const nowDateStr = new Date().toLocaleDateString("vi-VN");
 
-    toast.success(`Đã xác nhận thanh toán đơn #${tx.orderCode} (${new Intl.NumberFormat("vi-VN").format(tx.amount)}đ)!`);
+      setTransactions((prev) =>
+        prev.map((t) => (t.orderCode === tx.orderCode ? { ...t, status: "CONFIRMED_MANUAL" } : t))
+      );
+
+      const newStatement: BankStatementLog = {
+        id: "BS-" + Math.floor(1000 + Math.random() * 9000),
+        time: `${nowDateStr} ${nowTimeStr}`,
+        bankName: tx.bankName,
+        orderCode: tx.orderCode,
+        amount: tx.amount,
+        transferContent: tx.transferContent,
+        matchStatus: "MANUAL",
+      };
+      setBankStatements([newStatement, ...bankStatements]);
+
+      toast.success(
+        `Đã đối soát & xác nhận thanh toán đơn #${tx.orderCode} (${new Intl.NumberFormat("vi-VN").format(tx.amount)}đ) lên TiDB Cloud!`
+      );
+      reloadTransactionsFromDb();
+    } catch (err: any) {
+      toast.error(err?.message || `Không thể xác nhận thanh toán đơn #${tx.orderCode}.`);
+    }
   };
 
   const copyToClipboard = (text: string, label: string) => {

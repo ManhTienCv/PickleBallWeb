@@ -43,8 +43,8 @@ public class Review {
 
     private Integer likes = 0;
 
-    @Column(columnDefinition = "TEXT")
-    private String images; // JSON or comma-separated URLs
+    @Column(columnDefinition = "LONGTEXT", nullable = true)
+    private String images; // JSON or comma-separated URLs / Base64 data URIs
 
     @Column(length = 30)
     private String status = "approved"; // approved, pending, rejected

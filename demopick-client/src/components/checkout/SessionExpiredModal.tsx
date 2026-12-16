@@ -33,24 +33,30 @@ export const SessionExpiredModal: React.FC<SessionExpiredModalProps> = ({
           </DialogTitle>
           <DialogDescription className="text-slate-600 dark:text-slate-400 text-xs font-medium">
             {hasCourtBooking
-              ? 'Phiên giữ chỗ ca sân 15 phút của bạn đã kết thúc. Vui lòng quay lại màn hình chọn sân để đặt lại ca mới.'
-              : 'Phiên giữ sản phẩm & lịch sân 20 phút của bạn đã kết thúc. Bạn có muốn gia hạn thêm 20 phút để tiếp tục thanh toán không?'}
+              ? 'Phiên giữ chỗ ca sân 10 phút của bạn đã kết thúc và khung giờ đã được tự động giải phóng. Vui lòng quay lại màn hình chọn sân để giữ lại ca mới.'
+              : 'Phiên thanh toán 10 phút của bạn đã kết thúc. Bạn có muốn gia hạn thêm 10 phút để tiếp tục thanh toán không?'}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter className="flex flex-row gap-3 justify-end pt-4 border-t border-slate-100 dark:border-border">
           <Button
-            variant="outline"
+            variant={hasCourtBooking ? 'default' : 'outline'}
             onClick={onReturn}
-            className="rounded-xl font-bold border-slate-300 dark:border-border cursor-pointer"
+            className={
+              hasCourtBooking
+                ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md cursor-pointer'
+                : 'rounded-xl font-bold border-slate-300 dark:border-border cursor-pointer'
+            }
           >
             {hasCourtBooking ? 'Về Lịch Đặt Sân' : 'Về Giỏ Hàng'}
           </Button>
-          <Button
-            onClick={onExtend}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md cursor-pointer"
-          >
-            Gia Hạn Thêm 20 Phút
-          </Button>
+          {!hasCourtBooking && (
+            <Button
+              onClick={onExtend}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md cursor-pointer"
+            >
+              Gia Hạn Thêm 10 Phút
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

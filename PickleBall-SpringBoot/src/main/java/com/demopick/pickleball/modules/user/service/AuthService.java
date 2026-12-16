@@ -1,6 +1,7 @@
 package com.demopick.pickleball.modules.user.service;
 
 import com.demopick.pickleball.common.exception.ApiException;
+import com.demopick.pickleball.common.service.EmailService;
 import com.demopick.pickleball.modules.user.dto.AuthResponse;
 import com.demopick.pickleball.modules.user.dto.GoogleAuthRequest;
 import com.demopick.pickleball.modules.user.dto.LoginRequest;
@@ -8,14 +9,23 @@ import com.demopick.pickleball.modules.user.dto.RegisterRequest;
 import com.demopick.pickleball.modules.user.entity.User;
 import com.demopick.pickleball.modules.user.repository.UserRepository;
 import com.demopick.pickleball.security.JwtTokenProvider;
-import com.demopick.pickleball.common.service.EmailService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -53,8 +63,15 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider tokenProvider;
     private final EmailService emailService;
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
 
-    private static final long OTP_TTL_MILLIS = 10 * 60 * 1000L; // Thời gian hiệu lực 10 phút
+    @Value("${google.client-id:}")
+    private String googleClientId;
+
+    private static final long OTP_TTL_MILLIS = 10 * 60 * 1000L;
     private static final Map<String, OtpEntry> RESET_OTP_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, OtpEntry> REGISTER_OTP_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, OtpEntry> LOGIN_OTP_CACHE = new ConcurrentHashMap<>();
@@ -86,16 +103,17 @@ public class AuthService {
                 .or(() -> userRepository.findByEmail(email))
                 .orElseThrow(() -> new ApiException("Email hoặc mật khẩu không chính xác.", HttpStatus.UNAUTHORIZED));
 
+        if ("locked".equalsIgnoreCase(user.getStatus()) || "banned".equalsIgnoreCase(user.getStatus())) {
+            throw new ApiException("Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.", HttpStatus.FORBIDDEN);
+        }
+
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
-            if (!request.getPassword().equals(user.getPassword())) {
-                throw new ApiException("Email hoặc mật khẩu không chính xác.", HttpStatus.UNAUTHORIZED);
-            }
+            throw new ApiException("Email hoặc mật khẩu không chính xác.", HttpStatus.UNAUTHORIZED);
         }
 
         String role = user.getRole();
         String token = tokenProvider.generateToken(user.getId(), user.getEmail(), role);
 
-        // Gửi email cảnh báo bảo mật khi đăng nhập thành công
         try {
             emailService.sendLoginAlertEmail(user, ipAddress, userAgent);
         } catch (Exception ex) {
@@ -134,18 +152,22 @@ public class AuthService {
 
     public Map<String, Object> register(RegisterRequest request) {
         String email = request.getEmail() != null ? request.getEmail().trim().toLowerCase() : "";
+        if (email.isBlank()) {
+            throw new ApiException("Email không hợp lệ.", HttpStatus.BAD_REQUEST);
+        }
         if (userRepository.existsByEmail(email) || userRepository.existsByEmail(request.getEmail())) {
             throw new ApiException("Email đã tồn tại trên hệ thống.", HttpStatus.UNPROCESSABLE_ENTITY);
         }
 
-        // Nếu có OTP gửi kèm, kiểm tra mã xác thực từ bộ nhớ đệm
-        if (request.getOtp() != null && !request.getOtp().isBlank()) {
-            OtpEntry cachedOtp = REGISTER_OTP_CACHE.get(email);
-            if (cachedOtp == null || !cachedOtp.matches(request.getOtp().trim())) {
-                throw new ApiException("Mã OTP không chính xác hoặc đã hết hạn (thời gian hiệu lực 10 phút).", HttpStatus.BAD_REQUEST);
-            }
-            REGISTER_OTP_CACHE.remove(email);
+        // Bắt buộc xác thực mã OTP hợp lệ từ bộ nhớ đệm (không cho phép bỏ trống OTP)
+        if (request.getOtp() == null || request.getOtp().isBlank()) {
+            throw new ApiException("Vui lòng nhập mã xác thực OTP được gửi tới email của bạn.", HttpStatus.BAD_REQUEST);
         }
+        OtpEntry cachedOtp = REGISTER_OTP_CACHE.get(email);
+        if (cachedOtp == null || !cachedOtp.matches(request.getOtp().trim())) {
+            throw new ApiException("Mã OTP không chính xác hoặc đã hết hạn (thời gian hiệu lực 10 phút).", HttpStatus.BAD_REQUEST);
+        }
+        REGISTER_OTP_CACHE.remove(email);
 
         User user = new User();
         user.setName(request.getName());
@@ -153,11 +175,10 @@ public class AuthService {
         user.setPhone(request.getPhone());
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setStatus("active");
-        user.setRole(user.getRole());
+        user.setRole("customer");
 
         user = userRepository.save(user);
 
-        // Gửi email chào mừng thành viên mới
         try {
             emailService.sendWelcomeEmail(user);
         } catch (Exception ex) {
@@ -227,23 +248,93 @@ public class AuthService {
         return result;
     }
 
-    public Map<String, Object> googleLogin(GoogleAuthRequest request) {
-        if (request.getEmail() == null || request.getEmail().isBlank()) {
-            throw new ApiException("Email Google không hợp lệ.", HttpStatus.BAD_REQUEST);
+    /**
+     * Xác thực trực tiếp access_token (Google UserInfo API) hoặc id_token (Google TokenInfo API) với máy chủ Google.
+     * Tuyệt đối không tin tưởng email thô gửi từ Client khi chưa xác minh token hợp lệ.
+     */
+    private JsonNode verifyGoogleTokenWithGoogleServers(GoogleAuthRequest request) {
+        String accessToken = request.getAccessToken() != null ? request.getAccessToken().trim() : "";
+        String idToken = request.getIdToken() != null ? request.getIdToken().trim() : "";
+
+        if (accessToken.isEmpty() && idToken.isEmpty()) {
+            throw new ApiException("Thiếu mã xác thực Google OAuth token.", HttpStatus.UNAUTHORIZED);
         }
 
-        String email = request.getEmail().trim().toLowerCase();
-        User user = userRepository.findByEmail(email)
-                .or(() -> userRepository.findByEmail(request.getEmail().trim()))
+        try {
+            HttpRequest httpRequest;
+            if (!accessToken.isEmpty()) {
+                httpRequest = HttpRequest.newBuilder()
+                        .uri(URI.create("https://www.googleapis.com/oauth2/v3/userinfo"))
+                        .header("Authorization", "Bearer " + accessToken)
+                        .header("Accept", "application/json")
+                        .timeout(Duration.ofSeconds(10))
+                        .GET()
+                        .build();
+            } else {
+                String encoded = URLEncoder.encode(idToken, StandardCharsets.UTF_8);
+                httpRequest = HttpRequest.newBuilder()
+                        .uri(URI.create("https://oauth2.googleapis.com/tokeninfo?id_token=" + encoded))
+                        .header("Accept", "application/json")
+                        .timeout(Duration.ofSeconds(10))
+                        .GET()
+                        .build();
+            }
+
+            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() != 200 || response.body() == null) {
+                throw new ApiException("Token Google OAuth không hợp lệ hoặc đã hết hạn.", HttpStatus.UNAUTHORIZED);
+            }
+
+            JsonNode profile = objectMapper.readTree(response.body());
+            String verifiedEmail = profile.path("email").asText("").trim().toLowerCase();
+            boolean emailVerified = profile.path("email_verified").asBoolean(false)
+                    || "true".equalsIgnoreCase(profile.path("email_verified").asText(""));
+
+            if (verifiedEmail.isBlank() || !emailVerified) {
+                throw new ApiException("Tài khoản Google chưa xác thực email (email_verified=false).", HttpStatus.UNAUTHORIZED);
+            }
+            if (accessToken.isEmpty() && googleClientId != null && !googleClientId.isBlank()) {
+                String aud = profile.path("aud").asText("").trim();
+                if (!aud.isBlank() && !googleClientId.trim().equals(aud)) {
+                    throw new ApiException("Google ID Token không thuộc ứng dụng DemoPick.", HttpStatus.UNAUTHORIZED);
+                }
+            }
+            return profile;
+        } catch (ApiException ae) {
+            throw ae;
+        } catch (Exception ex) {
+            log.error("Google OAuth verification failed: {}", ex.getMessage());
+            throw new ApiException("Không thể xác minh danh tính với máy chủ Google OAuth.", HttpStatus.UNAUTHORIZED);
+        }
+    }
+
+    public Map<String, Object> googleLogin(GoogleAuthRequest request) {
+        if (request == null) {
+            throw new ApiException("Yêu cầu đăng nhập Google không hợp lệ.", HttpStatus.BAD_REQUEST);
+        }
+
+        JsonNode googleProfile = verifyGoogleTokenWithGoogleServers(request);
+        String verifiedEmail = googleProfile.path("email").asText().trim().toLowerCase();
+        String verifiedSub = googleProfile.path("sub").asText("").trim();
+        String verifiedPicture = googleProfile.path("picture").asText("").trim();
+        String googleName = googleProfile.path("name").asText("").trim();
+
+        String preferredName = (request.getName() != null && !request.getName().isBlank())
+                ? request.getName().trim()
+                : (!googleName.isBlank() ? googleName : "Người dùng Google");
+        String effectivePicture = !verifiedPicture.isBlank() ? verifiedPicture : request.getPicture();
+
+        User user = userRepository.findByEmail(verifiedEmail)
                 .orElseGet(() -> {
                     User newUser = new User();
-                    newUser.setEmail(email);
-                    newUser.setName(request.getName() != null && !request.getName().isBlank() ? request.getName().trim() : "Người dùng Google");
+                    newUser.setEmail(verifiedEmail);
+                    newUser.setName(preferredName);
                     newUser.setPhone(request.getPhone());
-                    newUser.setAvatarUrl(request.getPicture());
-                    newUser.setGoogleId(request.getGoogleId());
+                    newUser.setAvatarUrl(effectivePicture);
+                    newUser.setGoogleId(!verifiedSub.isBlank() ? verifiedSub : request.getGoogleId());
                     newUser.setPassword(passwordEncoder.encode(UUID.randomUUID().toString()));
                     newUser.setStatus("active");
+                    newUser.setRole("customer");
                     return userRepository.save(newUser);
                 });
 
@@ -256,12 +347,12 @@ public class AuthService {
             user.setPhone(request.getPhone().trim());
             updated = true;
         }
-        if (user.getGoogleId() == null && request.getGoogleId() != null) {
-            user.setGoogleId(request.getGoogleId());
+        if ((user.getGoogleId() == null || user.getGoogleId().isBlank()) && !verifiedSub.isBlank()) {
+            user.setGoogleId(verifiedSub);
             updated = true;
         }
-        if ((user.getAvatarUrl() == null || user.getAvatarUrl().isBlank()) && request.getPicture() != null) {
-            user.setAvatarUrl(request.getPicture());
+        if ((user.getAvatarUrl() == null || user.getAvatarUrl().isBlank()) && effectivePicture != null && !effectivePicture.isBlank()) {
+            user.setAvatarUrl(effectivePicture);
             updated = true;
         }
         if (updated) {
@@ -303,7 +394,6 @@ public class AuthService {
         String otp = String.format("%06d", (int) (Math.random() * 900000) + 100000);
         RESET_OTP_CACHE.put(cleanEmail, new OtpEntry(otp, OTP_TTL_MILLIS));
 
-        // Gửi mã OTP xác thực qua email thật
         try {
             emailService.sendOtpResetPasswordEmail(cleanEmail, otp);
         } catch (Exception ex) {

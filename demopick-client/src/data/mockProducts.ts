@@ -101,7 +101,7 @@ export const DEFAULT_CLIENT_PRODUCTS: Product[] = [
     "price": 4850000,
     "sale_price": 5200000,
     "base_price": 4850000,
-    "image_url": "/images/pickleball_carbon_technology.png",
+    "image_url": "/images/pickleball_paddles_collection.jpg",
     "description": "Bề mặt Toray T700 Raw Carbon nhám tự nhiên siêu bám bóng, hỗ trợ lực xoáy bóng và smash uy lực vùng cuối sân.",
     "short_description": "Toray T700 Raw Carbon nhám tự nhiên trợ lực xoáy bóng và smash uy lực cuối sân",
     "category": {
@@ -279,7 +279,7 @@ export const DEFAULT_CLIENT_PRODUCTS: Product[] = [
     "price": 6500000,
     "sale_price": 6950000,
     "base_price": 6500000,
-    "image_url": "/images/pickleball_carbon_technology.png",
+    "image_url": "/images/pickleball_paddles_collection.jpg",
     "description": "Công nghệ khung đúc nguyên khối Solid Span Technology không viền bọc, độ nảy và lực bóng smash uy lực nhất hiện nay.",
     "short_description": "Khung đúc Solid Span Technology không viền bọc lực smash uy lực nhất hiện nay",
     "category": {
@@ -1066,8 +1066,8 @@ export const DEFAULT_CLIENT_PRODUCTS: Product[] = [
     "sale_price": 380000,
     "base_price": 320000,
     "image_url": "/images/pickleball_shorts.jpg",
-    "description": "Thiết kế túi sâu đặc dụng chứa gọn 2 quả bóng pickleball không bị rơi văng ra khi di chuyển cứu bóng.",
-    "short_description": "Túi sâu đặc dụng chứa gọn 2 quả bóng pickleball không bị rơi văng khi di chuyển",
+    "description": "Quần short thể thao Pickleball Selkirk Performance chất liệu vải dệt kỹ thuật Polyester Spandex co giãn 4 chiều thoáng khí, thiết kế 2 túi sâu đặc dụng giữ gọn bóng pickleball chắc chắn khi di chuyển cứu bóng tốc độ cao.",
+    "short_description": "Quần short thể thao co giãn 4 chiều thoáng khí, túi sâu giữ gọn 2 bóng pickleball",
     "category": {
       "id": 4,
       "name": "Quần áo & Trang phục",

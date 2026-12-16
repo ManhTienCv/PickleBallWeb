@@ -92,10 +92,10 @@ export function BookingGrid({ courts: apiCourts, slots, selectedSlotIds, onToggl
   return (
     <div className="space-y-4">
       {/* Zoom Control Header for Customer Portal */}
-      <div className="flex items-center justify-between bg-white dark:bg-card p-3.5 rounded-2xl border border-slate-200 dark:border-border shadow-sm">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-card p-3 sm:p-3.5 rounded-2xl border border-slate-200 dark:border-border shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Tỷ lệ xem lịch sân:</span>
-          <div className="flex items-center gap-2 border border-slate-200 dark:border-slate-700 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900/80">
+          <div className="flex items-center gap-2 border border-slate-200 dark:border-slate-700 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900/80">
             <ZoomOut
               onClick={() => setZoomLevel((prev) => Math.max(60, prev - 10))}
               className="h-4 w-4 text-slate-600 dark:text-slate-300 cursor-pointer hover:text-slate-900 dark:hover:text-white transition-colors"
@@ -141,8 +141,9 @@ export function BookingGrid({ courts: apiCourts, slots, selectedSlotIds, onToggl
           <thead>
             <tr className="bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-border text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
               {/* Sticky Fixed Left Header */}
-              <th className="py-3.5 px-4 min-w-[210px] w-[210px] sticky left-0 bg-slate-100 dark:bg-slate-900 border-r border-slate-300 dark:border-border z-20 shadow-md">
-                Tên Sân Pickleball / Giờ
+              <th className="py-3 px-2.5 sm:py-3.5 sm:px-4 min-w-[130px] w-[130px] sm:min-w-[210px] sm:w-[210px] sticky left-0 bg-slate-100 dark:bg-slate-900 border-r border-slate-300 dark:border-border z-20 shadow-md">
+                <span className="hidden sm:inline">Tên Sân Pickleball / Giờ</span>
+                <span className="sm:hidden">Sân / Giờ</span>
               </th>
               {timeHeaders.map((time) => (
                 <th
@@ -171,10 +172,10 @@ export function BookingGrid({ courts: apiCourts, slots, selectedSlotIds, onToggl
               return (
               <tr key={court.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
                 {/* Sticky Fixed Left Column Cell */}
-                <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100 sticky left-0 bg-white dark:bg-card border-r border-slate-200 dark:border-border z-20 shadow-md min-w-[210px] w-[210px]">
-                  <div className="flex items-center gap-2.5">
-                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotColor}`} />
-                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">{court.name}</span>
+                <td className="py-2.5 px-2.5 sm:py-3 sm:px-4 font-bold text-slate-900 dark:text-slate-100 sticky left-0 bg-white dark:bg-card border-r border-slate-200 dark:border-border z-20 shadow-md min-w-[130px] w-[130px] sm:min-w-[210px] sm:w-[210px]">
+                  <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                    <span className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 ${dotColor}`} />
+                    <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate" title={court.name}>{court.name}</span>
                   </div>
                 </td>
 
@@ -203,7 +204,7 @@ export function BookingGrid({ courts: apiCourts, slots, selectedSlotIds, onToggl
                           }
                           if (isCutOff) {
                             toast.warning(
-                              `Ca ${time} (${court.name}) đang diễn ra hoặc sắp bắt đầu trong ≤ 30 phút. Khung giờ này ưu tiên phục vụ trực tiếp tại quầy lễ tân hoặc Hotline 0987.654.321!`,
+                              `Ca ${time} (${court.name}) đang diễn ra hoặc sắp bắt đầu trong ≤ 30 phút. Khung giờ này ưu tiên phục vụ trực tiếp tại quầy lễ tân hoặc Hotline 1900 8888!`,
                               { duration: 6000 }
                             )
                             return

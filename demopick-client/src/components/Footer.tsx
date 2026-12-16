@@ -41,17 +41,17 @@ export default function Footer() {
             <div className="space-y-3 text-xs text-muted-foreground">
               <div className="flex items-start gap-3">
                 <MapPin className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                <span>Cụm 8 sân thể thao Pickleball, Số 28 Dịch Vọng Hậu, Cầu Giấy, Hà Nội</span>
+                <span>Cụm 8 sân thể thao Pickleball, Số 188 Nguyễn Văn Cừ, Q. Long Biên, Hà Nội</span>
               </div>
 
               <div className="flex items-center gap-3">
                 <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>
                   Hotline đặt sân & hỗ trợ:{' '}
-                  <a href="tel:19006868" className="text-foreground font-bold hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">
-                    1900 6868
+                  <a href="tel:19008888" className="text-foreground font-bold hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">
+                    1900 8888
                   </a>{' '}
-                  (08:00 - 22:00)
+                  (05:00 - 23:00)
                 </span>
               </div>
 

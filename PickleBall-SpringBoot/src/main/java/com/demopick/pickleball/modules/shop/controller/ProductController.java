@@ -5,6 +5,7 @@ import com.demopick.pickleball.modules.shop.entity.Product;
 import com.demopick.pickleball.modules.shop.entity.Review;
 import com.demopick.pickleball.modules.shop.repository.ReviewRepository;
 import com.demopick.pickleball.modules.shop.service.ShopService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,10 +19,12 @@ public class ProductController {
 
     private final ShopService shopService;
     private final ReviewRepository reviewRepository;
+    private final ObjectMapper objectMapper;
 
-    public ProductController(ShopService shopService, ReviewRepository reviewRepository) {
+    public ProductController(ShopService shopService, ReviewRepository reviewRepository, ObjectMapper objectMapper) {
         this.shopService = shopService;
         this.reviewRepository = reviewRepository;
+        this.objectMapper = objectMapper;
     }
 
     @GetMapping
@@ -69,7 +72,16 @@ public class ProductController {
             review.setVariantPurchased(String.valueOf(payload.get("variant_purchased")));
         }
         if (payload.containsKey("images") && payload.get("images") != null) {
-            review.setImages(String.valueOf(payload.get("images")));
+            Object rawImages = payload.get("images");
+            if (rawImages instanceof String strImg) {
+                review.setImages(strImg);
+            } else {
+                try {
+                    review.setImages(objectMapper.writeValueAsString(rawImages));
+                } catch (Exception e) {
+                    review.setImages(String.valueOf(rawImages));
+                }
+            }
         }
         review.setStatus("approved");
 

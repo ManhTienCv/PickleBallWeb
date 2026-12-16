@@ -90,63 +90,29 @@ export default function Reports() {
   const [monthlyPage, setMonthlyPage] = useState(1);
   const monthlyPageSize = 6;
 
-  // ── 1. DỮ LIỆU ĐƠN HÀNG THỰC TẾ (REAL ORDERS) ──────────────────────────────
-  const [orders, setOrders] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem("demopick_orders_admin");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed.filter((o: any) => !o.code?.startsWith("CAM-") && !o.code?.startsWith("HD260917") && !o.code?.startsWith("HD260918"));
-        }
-      }
-    } catch {}
-    return [];
-  });
+  // ── 1. DỮ LIỆU ĐƠN HÀNG THỰC TẾ TỪ BACKEND TIDB CLOUD ─────────────────────
+  const [orders, setOrders] = useState<any[]>([]);
+  const [courtBookings, setCourtBookings] = useState<any[]>([]);
 
-  const [courtBookings, setCourtBookings] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem("demopick_court_bookings");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {}
-    return [];
-  });
+  const getOrderAmount = (o: any): number => {
+    return Number(o?.total_amount ?? o?.totalAmount ?? o?.final_amount ?? o?.total ?? 0) || 0;
+  };
 
-  // Nạp đơn hàng từ API Backend và hợp nhất
+  // Nạp đơn hàng trực tiếp từ API Backend (TiDB Cloud) làm Source of Truth
   const fetchRealData = async (showToast = false) => {
     setIsRefreshing(true);
     try {
-      // 1. Fetch backend orders
       const resOrders = await api.get("/admin/orders");
       if (resOrders.data?.data && Array.isArray(resOrders.data.data)) {
-        const backendOrders = resOrders.data.data;
-        setOrders((prev) => {
-          const existingCodes = new Set(prev.map((o: any) => o.code || o.order_code));
-          const newOrders = backendOrders.filter((b: any) => !existingCodes.has(b.order_code || b.code));
-          const merged = [...prev, ...newOrders];
-          return merged;
-        });
-      }
-
-      // 2. Fetch court bookings (Fallback an toàn nếu backend chưa có route /bookings)
-      try {
-        const resBookings = await api.get("/bookings");
-        if (resBookings.data?.data && Array.isArray(resBookings.data.data)) {
-          setCourtBookings(resBookings.data.data);
-        }
-      } catch {
-        // Backend chưa có route /bookings, tự động chuyển sang đọc từ storage cục bộ
+        setOrders(resOrders.data.data);
       }
 
       if (showToast) {
-        toast.success("Đã đồng bộ dữ liệu giao dịch mới nhất từ hệ thống!");
+        toast.success("Đã đồng bộ dữ liệu báo cáo doanh thu mới nhất từ TiDB Cloud!");
       }
     } catch (err) {
       if (showToast) {
-        toast.info("Đã làm mới dữ liệu từ bộ nhớ hệ thống.");
+        toast.error("Không thể đồng bộ dữ liệu báo cáo từ máy chủ.");
       }
     } finally {
       setIsRefreshing(false);
@@ -155,24 +121,6 @@ export default function Reports() {
 
   useEffect(() => {
     fetchRealData(false);
-
-    // Lắng nghe sự kiện storage khi có đơn hàng mới từ POS hoặc Shop
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === "demopick_orders_admin" && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (Array.isArray(parsed)) setOrders(parsed);
-        } catch {}
-      }
-      if (e.key === "demopick_court_bookings" && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (Array.isArray(parsed)) setCourtBookings(parsed);
-        } catch {}
-      }
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
   // Hàm tiện ích kiểm tra đơn hàng nằm trong khoảng thời gian được chọn
@@ -218,21 +166,19 @@ export default function Reports() {
     });
   }, [orders, selectedPeriod]);
 
-  // Lọc các đơn hàng đã thanh toán thành công trong mốc thời gian
+  // Lọc các đơn hàng đã thanh toán thành công (khớp 100% công thức ReportController Backend)
   const paidOrders = useMemo(() => {
     return periodOrders.filter((o: any) => {
-      const st = (o.status || "").toUpperCase();
-      const pst = (o.payment_status || "").toLowerCase();
-      return st === "PAID" || st === "COMPLETED" || pst === "paid" || st === "CONFIRMED" || st === "SHIPPING";
+      const st = String(o.status || "").toLowerCase();
+      if (st === "cancelled" || st === "refunded" || st === "refund_pending") return false;
+      const pst = String(o.payment_status ?? o.paymentStatus ?? "").toLowerCase();
+      return pst === "paid" || st === "paid" || st === "completed";
     });
   }, [periodOrders]);
 
-  // Tổng doanh thu thực tế theo mốc thời gian
+  // Tổng doanh thu thực tế theo mốc thời gian (đồng bộ 100% với tổng doanh thu danh mục bên dưới)
   const totalRevenue = useMemo(() => {
-    return paidOrders.reduce((sum, o) => {
-      const amt = Number(o.final_amount ?? o.total ?? o.total_amount) || 0;
-      return sum + amt;
-    }, 0);
+    return paidOrders.reduce((sum, o) => sum + getOrderAmount(o), 0);
   }, [paidOrders]);
 
   // Tổng số đơn hàng theo mốc thời gian
@@ -242,7 +188,7 @@ export default function Reports() {
   const totalCustomersCount = useMemo(() => {
     const custSet = new Set<string>();
     periodOrders.forEach((o) => {
-      const key = o.customer_phone || o.phone || o.customer_name || o.customer;
+      const key = o.customer_phone || o.customerPhone || o.phone || o.customer_name || o.customerName || o.customer;
       if (key && typeof key === "string" && key.trim()) {
         custSet.add(key.trim());
       }
@@ -250,48 +196,80 @@ export default function Reports() {
     return custSet.size;
   }, [periodOrders]);
 
-  // Doanh thu theo danh mục sản phẩm thực tế
+  // Doanh thu theo danh mục sản phẩm thực tế (phân bổ theo tỷ lệ thực thu của từng đơn để khớp 100% KPI totalRevenue)
   const categoryRevenueData = useMemo(() => {
     const catMap = new Map<string, { name: string; soldQtyNum: number; revenue: number }>();
 
     paidOrders.forEach((o) => {
+      const orderNetTotal = getOrderAmount(o);
       const items = o.items || o.order_items || [];
       if (Array.isArray(items) && items.length > 0) {
-        items.forEach((item: any) => {
-          let cat = item.category?.name || item.category || "Vợt Pickleball";
-          if (typeof cat !== "string") cat = "Vợt Pickleball";
-          if (item.isCourtFee || (item.productName || "").includes("Tiền Sân")) {
-            cat = "Dịch vụ sân & Giờ chơi";
-          } else if (
-            (item.productName || "").toLowerCase().includes("bóng") ||
-            (item.name || "").toLowerCase().includes("bóng")
+        const rawLineRevs = items.map((item: any) => {
+          const qty = Number(item.quantity ?? item.qty ?? 1) || 1;
+          const unitPrice = Number(item.unitPrice ?? item.unit_price ?? item.price ?? 0) || 0;
+          return Number(item.totalPrice ?? item.total_price ?? item.line_total ?? item.subtotal ?? unitPrice * qty) || 0;
+        });
+        const itemsGrossSum = rawLineRevs.reduce((a: number, b: number) => a + b, 0);
+        const scaleFactor = itemsGrossSum > 0 ? orderNetTotal / itemsGrossSum : 1;
+
+        items.forEach((item: any, idx: number) => {
+          const itemTitle = String(item.itemName || item.item_name || item.productName || item.name || "");
+          const itemTitleLower = itemTitle.toLowerCase();
+          const itemType = String(item.itemType || item.item_type || "").toLowerCase();
+
+          let cat = item.category?.name || item.category || "Vợt & Thiết bị Pickleball";
+          if (typeof cat !== "string") cat = "Vợt & Thiết bị Pickleball";
+
+          if (
+            item.isCourtFee ||
+            itemType === "booking_slot" ||
+            itemType === "booking" ||
+            itemTitleLower.includes("tiền sân") ||
+            itemTitleLower.includes("ca sân") ||
+            itemTitleLower.includes("suất sân") ||
+            itemTitleLower.includes("thuê sân")
           ) {
+            cat = "Dịch vụ sân & Giờ chơi";
+          } else if (itemTitleLower.includes("bóng")) {
             cat = "Bóng Pickleball";
           } else if (
-            (item.productName || "").toLowerCase().includes("nước") ||
-            (item.productName || "").toLowerCase().includes("trà") ||
-            (item.productName || "").toLowerCase().includes("cà phê") ||
-            (item.productName || "").toLowerCase().includes("bánh") ||
-            (item.productName || "").toLowerCase().includes("chuối") ||
-            (item.productName || "").toLowerCase().includes("bò húc")
+            itemTitleLower.includes("nước") ||
+            itemTitleLower.includes("pocari") ||
+            itemTitleLower.includes("revive") ||
+            itemTitleLower.includes("lavie") ||
+            itemTitleLower.includes("red bull") ||
+            itemTitleLower.includes("trà") ||
+            itemTitleLower.includes("cà phê") ||
+            itemTitleLower.includes("bánh") ||
+            itemTitleLower.includes("chuối") ||
+            itemTitleLower.includes("dừa")
           ) {
             cat = "Đồ uống & Đồ ăn";
+          } else if (
+            itemTitleLower.includes("áo") ||
+            itemTitleLower.includes("quần") ||
+            itemTitleLower.includes("giày") ||
+            itemTitleLower.includes("nón")
+          ) {
+            cat = "Quần áo & Trang phục";
           }
 
           const existing = catMap.get(cat) || { name: cat, soldQtyNum: 0, revenue: 0 };
-          const qty = Number(item.quantity) || 1;
-          const itemRev = Number(item.line_total ?? (Number(item.price) || 0) * qty) || 0;
+          const qty = Number(item.quantity ?? item.qty ?? 1) || 1;
+          const netItemRev = itemsGrossSum > 0 ? Math.round(rawLineRevs[idx] * scaleFactor) : Math.round(orderNetTotal / items.length);
 
           existing.soldQtyNum += qty;
-          existing.revenue += itemRev;
+          existing.revenue += netItemRev;
           catMap.set(cat, existing);
         });
       } else {
-        // Đơn lẻ không có chi tiết items
-        const cat = o.isCourtFee ? "Dịch vụ sân & Giờ chơi" : "Sản phẩm tổng hợp";
+        const cat =
+          o.orderType === "booking" || o.order_type === "booking" || o.isCourtFee
+            ? "Dịch vụ sân & Giờ chơi"
+            : "Sản phẩm tổng hợp";
         const existing = catMap.get(cat) || { name: cat, soldQtyNum: 0, revenue: 0 };
         existing.soldQtyNum += 1;
-        existing.revenue += Number(o.final_amount ?? o.total) || 0;
+        existing.revenue += orderNetTotal;
         catMap.set(cat, existing);
       }
     });
@@ -314,17 +292,16 @@ export default function Reports() {
 
     paidOrders.forEach((o) => {
       let dateKey = "";
-      if (o.created_at) {
-        dateKey = String(o.created_at).slice(0, 10);
-      } else if (o.date) {
-        dateKey = String(o.date).slice(0, 10);
+      const rawDate = o.created_at || o.createdAt || o.date;
+      if (rawDate) {
+        dateKey = String(rawDate).slice(0, 10);
       } else {
         dateKey = new Date().toISOString().slice(0, 10);
       }
 
       const existing = dayMap.get(dateKey) || { paidOrders: 0, revenue: 0 };
       existing.paidOrders += 1;
-      existing.revenue += Number(o.final_amount ?? o.total ?? o.total_amount) || 0;
+      existing.revenue += getOrderAmount(o);
       dayMap.set(dateKey, existing);
     });
 
@@ -352,11 +329,11 @@ export default function Reports() {
     const monthMap = new Map<string, { orderCount: number; revenue: number }>();
 
     paidOrders.forEach((o) => {
-      const dateStr = o.created_at || o.date || new Date().toISOString();
+      const dateStr = o.created_at || o.createdAt || o.date || new Date().toISOString();
       const monthKey = String(dateStr).slice(0, 7); // YYYY-MM
       const existing = monthMap.get(monthKey) || { orderCount: 0, revenue: 0 };
       existing.orderCount += 1;
-      existing.revenue += Number(o.final_amount ?? o.total ?? o.total_amount) || 0;
+      existing.revenue += getOrderAmount(o);
       monthMap.set(monthKey, existing);
     });
 
@@ -378,11 +355,11 @@ export default function Reports() {
     const yearMap = new Map<string, { orderCount: number; revenue: number }>();
 
     paidOrders.forEach((o) => {
-      const dateStr = o.created_at || o.date || new Date().toISOString();
+      const dateStr = o.created_at || o.createdAt || o.date || new Date().toISOString();
       const yearKey = String(dateStr).slice(0, 4); // YYYY
       const existing = yearMap.get(yearKey) || { orderCount: 0, revenue: 0 };
       existing.orderCount += 1;
-      existing.revenue += Number(o.final_amount ?? o.total ?? o.total_amount) || 0;
+      existing.revenue += getOrderAmount(o);
       yearMap.set(yearKey, existing);
     });
 

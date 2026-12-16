@@ -41,10 +41,10 @@ public class EmailService {
     private final JavaMailSender mailSender;
     private final UserRepository userRepository;
 
-    @Value("${spring.mail.username:nvmtein@gmail.com}")
+    @Value("${spring.mail.username:}")
     private String mailUsername;
 
-    @Value("${spring.mail.password:rsaegcuzmnruldjs}")
+    @Value("${spring.mail.password:}")
     private String mailPassword;
 
     @Value("${mail.from.address:nvmtein@gmail.com}")
@@ -83,8 +83,8 @@ public class EmailService {
         JavaMailSenderImpl impl = new JavaMailSenderImpl();
         impl.setHost("smtp.gmail.com");
         impl.setPort(587);
-        impl.setUsername((mailUsername != null && !mailUsername.isBlank()) ? mailUsername : "nvmtein@gmail.com");
-        impl.setPassword((mailPassword != null && !mailPassword.isBlank()) ? mailPassword : "rsaegcuzmnruldjs");
+        impl.setUsername(mailUsername != null ? mailUsername : "");
+        impl.setPassword(mailPassword != null ? mailPassword : "");
         Properties props = impl.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");
         props.put("mail.smtp.auth", "true");
@@ -171,38 +171,33 @@ public class EmailService {
             log.info("Brevo REST API không thành công, tiếp tục thử fallback sang SMTP...");
         }
 
-        // 2. Fallback sang gửi SMTP truyền thống (Gmail)
+        // 2. Fallback sang gửi SMTP truyền thống (chỉ khi có cấu hình SMTP password)
         String effectiveFrom = (fromAddress != null && !fromAddress.isBlank()) ? fromAddress : "nvmtein@gmail.com";
         String effectiveName = (fromName != null && !fromName.isBlank()) ? fromName : "Pickleball";
 
-        try {
-            JavaMailSender sender = getMailSender();
-            MimeMessage message = sender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-            helper.setFrom(effectiveFrom, effectiveName);
-            helper.setTo(recipientEmail);
-            helper.setSubject(subject);
-            helper.setText(htmlContent, true);
+        if (mailPassword != null && !mailPassword.isBlank()) {
+            try {
+                JavaMailSender sender = getMailSender();
+                MimeMessage message = sender.createMimeMessage();
+                MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+                helper.setFrom(effectiveFrom, effectiveName);
+                helper.setTo(recipientEmail);
+                helper.setSubject(subject);
+                helper.setText(htmlContent, true);
 
-            sender.send(message);
-            log.info("ĐÃ GỬI EMAIL THẬT THÀNH CÔNG QUA SMTP [{}] tới {}", contextDesc, recipientEmail);
-            return true;
-        } catch (Exception ex) {
-            log.warn("Không thể gửi email qua SMTP ({}) tới {}: {}. Chuyển sang ghi nhận mô phỏng.",
-                    effectiveFrom, recipientEmail, ex.getMessage());
+                sender.send(message);
+                log.info("ĐÃ GỬI EMAIL THẬT THÀNH CÔNG QUA SMTP [{}] tới {}", contextDesc, recipientEmail);
+                return true;
+            } catch (Exception ex) {
+                log.warn("Không thể gửi email qua SMTP ({}) tới {}: {}.",
+                        effectiveFrom, recipientEmail, ex.getMessage());
+            }
         }
 
-        // 3. Chế độ mô phỏng / Development log (khi cả Brevo và SMTP đều không gửi được)
-        log.info("""
-                ================================================================================
-                [EMAIL NOTIFICATION SIMULATION - {}]
-                Gửi tới: {}
-                Tiêu đề: {}
-                Ghi chú: Đã thử Brevo REST API và SMTP nhưng chưa hoàn tất, ghi nhận log mô phỏng.
-                ================================================================================
-                """, contextDesc, recipientEmail, subject);
-
-        return true;
+        // 3. Khi cả Brevo và SMTP đều không gửi được -> trả false trung thực (không trả true giả)
+        log.warn("[EMAIL DELIVERY FAILED - {}] Không thể gửi email tới {} (Tiêu đề: {}). Kiểm tra lại BREVO_API_KEY hoặc MAIL_PASSWORD.",
+                contextDesc, recipientEmail, subject);
+        return false;
     }
 
     /**
@@ -820,6 +815,36 @@ public class EmailService {
             """, escapeHtml(name), escapeHtml(otp));
 
         return sendHtmlEmail(recipientEmail, subject, htmlContent, "OTP Đăng ký: " + recipientEmail);
+    }
+
+    /**
+     * 7.1b Gửi email Mã OTP Xác nhận thay đổi địa chỉ Email
+     */
+    public boolean sendEmailChangeOtpEmail(String recipientEmail, String otp, String customerName) {
+        if (recipientEmail == null || recipientEmail.isBlank()) return false;
+        String name = customerName != null && !customerName.isBlank() ? customerName : "Bạn";
+        String subject = "📩 [Pickleball] Mã OTP xác nhận thay đổi địa chỉ Email";
+        String htmlContent = String.format("""
+            <!DOCTYPE html>
+            <html lang="vi">
+            <head><meta charset="UTF-8"><title>Xác thực đổi Email</title></head>
+            <body style="margin: 0; padding: 0; background-color: #F8FAFC; font-family: 'Segoe UI', Arial, sans-serif;">
+                <div style="max-width: 560px; margin: 24px auto; background: #FFFFFF; border-radius: 16px; border: 1px solid #E2E8F0; overflow: hidden;">
+                    <div style="background: linear-gradient(135deg, #059669 0%%, #10B981 100%%); padding: 24px; text-align: center; color: #FFFFFF;">
+                        <h2 style="margin: 0; font-size: 18px;">XÁC NHẬN ĐỔI ĐỊA CHỈ EMAIL</h2>
+                    </div>
+                    <div style="padding: 28px; text-align: center;">
+                        <p style="font-size: 14px; color: #334155;">Xin chào <strong>%s</strong>, mã OTP xác nhận liên kết địa chỉ email mới của bạn là:</p>
+                        <div style="display: inline-block; background: #F0FDF4; border: 2px dashed #059669; border-radius: 12px; padding: 12px 32px; margin: 16px 0;">
+                            <span style="font-size: 30px; font-weight: 900; letter-spacing: 8px; color: #059669; font-family: monospace;">%s</span>
+                        </div>
+                        <p style="font-size: 12px; color: #64748B;">Mã có hiệu lực trong vòng <strong>10 phút</strong>. Tuyệt đối không chia sẻ mã này cho người khác.</p>
+                    </div>
+                </div>
+            </body>
+            </html>
+            """, escapeHtml(name), escapeHtml(otp));
+        return sendHtmlEmail(recipientEmail, subject, htmlContent, "OTP Đổi Email: " + recipientEmail);
     }
 
     /**

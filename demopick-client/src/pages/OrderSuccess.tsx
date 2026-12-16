@@ -60,7 +60,12 @@ export default function OrderSuccess() {
   const customerPhone = order?.customer_phone || state.customerPhone || user?.phone || '0901234567'
   const shippingAddress = order?.shipping_address || state.shippingAddress || 'Nhận trực tiếp tại Cụm sân Pickleball'
   const paymentMethod = order?.payment_method || state.paymentMethod || 'momo'
-  const paymentStatus = order?.payment_status || (paymentMethod === 'cod' ? 'unpaid' : 'paid')
+  const paymentStatus =
+    order?.payment_status ||
+    state.paymentStatus ||
+    (paymentMethod === 'cod' || paymentMethod === 'vietqr' ? 'unpaid' : 'paid')
+  const isPaid = paymentStatus === 'paid' || paymentStatus === 'completed'
+  const isVietQrPending = paymentMethod === 'vietqr' && !isPaid
   const totalAmount = order?.total_amount || state.totalAmount || state.result?.totalAmount || 0
   const effectiveEmail = (order as any)?.customer_email || (order as any)?.customerEmail || state.customerEmail || user?.email || 'khachhang@demopick.vn'
 
@@ -81,8 +86,12 @@ export default function OrderSuccess() {
     )
 
   const numericCode = effectiveOrderCode.replace(/\D/g, '') || '90218'
-  const qrTicketCode = (order as any)?.qr_checkin_code || `PK-${numericCode.slice(-5)}-VIP`
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`DEMOPICK-CHECKIN:${effectiveOrderCode}`)}`
+  const rawQrField = (order as any)?.qr_checkin_code || ''
+  const isQrDataUri = typeof rawQrField === 'string' && rawQrField.startsWith('data:image/')
+  const qrTicketCode = (!isQrDataUri && rawQrField) ? rawQrField : `PK-${numericCode.slice(-5)}-VIP`
+  const qrUrl = isQrDataUri
+    ? rawQrField
+    : `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`DEMOPICK-CHECKIN:${effectiveOrderCode}`)}`
 
   const formatVND = (amount: number = 0) => {
     return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount)
@@ -102,8 +111,17 @@ export default function OrderSuccess() {
       </div>
 
       <h1 className="text-3xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-        Đặt Hàng & Thanh Toán Thành Công!
+        {isVietQrPending
+          ? 'Đã Ghi Nhận Thông Báo Chuyển Khoản!'
+          : isPaid
+            ? 'Đặt Hàng & Thanh Toán Thành Công!'
+            : 'Đặt Hàng Thành Công!'}
       </h1>
+      {isVietQrPending && (
+        <div className="mt-3 p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+          Hệ thống đã ghi nhận bạn báo chuyển khoản VietQR cho đơn <strong>#{effectiveOrderCode}</strong>. Lễ tân sẽ đối soát tiền về và kích hoạt trạng thái <strong>Đã thanh toán</strong> trong ít phút — bạn có thể theo dõi trực tiếp tại mục <em>Đơn hàng của tôi</em>.
+        </div>
+      )}
       <p className="text-slate-600 dark:text-slate-400 mt-2 text-sm flex items-center justify-center gap-2 flex-wrap">
         <span>Cảm ơn bạn đã tin tưởng dịch vụ của DemoPick. Mã đơn hàng:</span>
         <button
@@ -240,9 +258,19 @@ export default function OrderSuccess() {
 
             <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
               <span>Trạng thái thanh toán:</span>
-              <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700 font-black text-xs">
-                ✓ ĐÃ THANH TOÁN (PAID)
-              </Badge>
+              {isPaid ? (
+                <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700 font-black text-xs">
+                  ✓ ĐÃ THANH TOÁN (PAID)
+                </Badge>
+              ) : isVietQrPending ? (
+                <Badge className="bg-amber-100 text-amber-900 dark:bg-amber-950/80 dark:text-amber-300 border-amber-300 dark:border-amber-700 font-black text-xs">
+                  ⏳ CHỜ LỄ TÂN ĐỐI SOÁT VIETQR
+                </Badge>
+              ) : (
+                <Badge className="bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700 font-black text-xs">
+                  CHƯA THANH TOÁN (COD)
+                </Badge>
+              )}
             </div>
 
             <div className="flex justify-between items-center text-slate-600 dark:text-slate-400">
@@ -308,7 +336,7 @@ export default function OrderSuccess() {
           total_amount: totalAmount,
           payment_method: paymentMethod,
           payment_status: paymentStatus,
-          status: order?.status || 'confirmed',
+          status: order?.status || state.orderStatus || (isPaid ? 'confirmed' : 'pending'),
           created_at: order?.created_at || new Date().toISOString(),
           customer_name: customerName,
           customer_phone: customerPhone,
@@ -330,7 +358,7 @@ export default function OrderSuccess() {
           customerPhone: customerPhone,
           customerEmail: effectiveEmail,
           totalAmount: totalAmount,
-          isPaid: true,
+          isPaid: isPaid,
           isCancelled: false,
         }}
       />

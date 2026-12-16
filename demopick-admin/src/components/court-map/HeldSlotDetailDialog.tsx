@@ -24,6 +24,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { adminService } from '@/services/admin.service';
 import {
   CourtHoldItem,
   removeCourtHold,
@@ -80,7 +81,15 @@ export default function HeldSlotDetailDialog({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleReleaseSlot = () => {
+  const handleReleaseSlot = async () => {
+    if (hold.holdType === 'maintenance') {
+      try {
+        await adminService.toggleCourtLock(hold.courtId, 'active');
+      } catch (err: any) {
+        toast.error(err?.message || 'Không thể mở khóa bảo trì sân trên máy chủ.');
+        return;
+      }
+    }
     const updated = removeCourtHold(hold.id);
     toast.success(`🔓 Đã giải phóng sân ${hold.courtName} (Khung ${hold.time}) về trạng thái trống!`);
     onRelease(updated);

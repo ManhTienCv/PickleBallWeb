@@ -1,4 +1,15 @@
 import api, { ApiResponse } from '@/lib/api'
+import {
+  DEFAULT_ADMIN_PRODUCTS,
+  DEFAULT_ADMIN_COURTS,
+  DEFAULT_ADMIN_LIVE_COURTS,
+} from '@/data/mockAdminData'
+
+export {
+  DEFAULT_ADMIN_PRODUCTS,
+  DEFAULT_ADMIN_COURTS,
+  DEFAULT_ADMIN_LIVE_COURTS,
+} from '@/data/mockAdminData'
 
 export interface Court {
   id: number
@@ -28,11 +39,13 @@ export interface LiveCourtItem {
   name: string
   code: string
   surface_type: string
-  status: 'available' | 'in_use' | 'ending' | 'booked'
+  status: 'available' | 'in_use' | 'ending' | 'booked' | 'maintenance'
   status_label: string
   session_id: number | null
-  start_time?: string
+  started_at?: string | null
+  start_time?: string | null
   start_time_formatted?: string
+  duration_minutes?: number
   elapsed_minutes?: number
   rounded_minutes?: number
   current_price?: number
@@ -43,6 +56,7 @@ export interface LiveCourtItem {
   expected_end_time?: string | null
   available_minutes_until_next?: number | null
   next_booking_time?: string | null
+  tab_items?: any[]
 }
 
 export interface ProductVariant {
@@ -83,345 +97,323 @@ export interface Product {
   description?: string
   in_stock: boolean
   category?: ProductCategory
+  brand?: { id?: number; name?: string; slug?: string }
   item_type?: 'product' | 'rental' | 'drink_food'
   variants: ProductVariant[]
   specs?: TechnicalSpecs
 }
 
-export interface PosCheckoutRequest {
-  cart_items: {
-    product_variant_id: number
-    quantity: number
-  }[]
-  payment_method: 'cash' | 'bank_transfer'
+export interface PosCheckoutPayload {
+  customer_name?: string
   customer_phone?: string
+  payment_method: 'cash' | 'bank_transfer' | 'vietqr'
+  court_id?: number
+  notes?: string
+  voucher_code?: string
+  items: Array<{
+    type: 'court' | 'product'
+    variant_id?: number
+    product_id?: number
+    court_id?: number
+    name: string
+    quantity: number
+    price: number
+  }>
 }
 
-export {
-  DEFAULT_ADMIN_PRODUCTS,
-  DEFAULT_ADMIN_COURTS,
-  DEFAULT_ADMIN_LIVE_COURTS,
-} from '@/data/mockAdminData'
-import {
-  DEFAULT_ADMIN_PRODUCTS,
-  DEFAULT_ADMIN_COURTS,
-  DEFAULT_ADMIN_LIVE_COURTS,
-} from '@/data/mockAdminData'
-
-export function generateDefaultAdminSlots(date: string): TimeSlot[] {
-  const timeSlots: TimeSlot[] = []
-  const times = [
-    { start: "05:00", end: "06:00", peak: false },
-    { start: "06:00", end: "07:00", peak: false },
-    { start: "07:00", end: "08:00", peak: false },
-    { start: "08:00", end: "09:00", peak: false },
-    { start: "09:00", end: "10:00", peak: false },
-    { start: "10:00", end: "11:00", peak: false },
-    { start: "11:00", end: "12:00", peak: false },
-    { start: "12:00", end: "13:00", peak: false },
-    { start: "13:00", end: "14:00", peak: false },
-    { start: "14:00", end: "15:00", peak: false },
-    { start: "15:00", end: "16:00", peak: false },
-    { start: "16:00", end: "17:00", peak: false },
-    { start: "17:00", end: "18:00", peak: true },
-    { start: "18:00", end: "19:00", peak: true },
-    { start: "19:00", end: "20:00", peak: true },
-    { start: "20:00", end: "21:00", peak: true },
-    { start: "21:00", end: "22:00", peak: true },
-  ]
-
-  const bookedSlotIds = new Set<string>()
-  try {
-    const rawBooked = localStorage.getItem('demopick_booked_slots')
-    if (rawBooked) {
-      const arr = JSON.parse(rawBooked)
-      if (Array.isArray(arr)) arr.forEach((id) => bookedSlotIds.add(String(id)))
-    }
-  } catch {}
-
-  try {
-    const rawOrders = localStorage.getItem('demopick_orders_admin')
-    if (rawOrders) {
-      const orders = JSON.parse(rawOrders)
-      if (Array.isArray(orders)) {
-        orders.forEach((o: any) => {
-          if (o.status !== 'cancelled' && o.status !== 'HỦY_ĐƠN') {
-            if (Array.isArray(o.slot_ids)) {
-              o.slot_ids.forEach((id: any) => bookedSlotIds.add(String(id)))
-            }
-          }
-        })
-      }
-    }
-  } catch {}
-
-  try {
-    const rawClientOrders = localStorage.getItem('demopick_orders_client')
-    if (rawClientOrders) {
-      const orders = JSON.parse(rawClientOrders)
-      if (Array.isArray(orders)) {
-        orders.forEach((o: any) => {
-          if (o.status !== 'cancelled' && o.payment_status !== 'failed') {
-            if (Array.isArray(o.slot_ids)) {
-              o.slot_ids.forEach((id: any) => bookedSlotIds.add(String(id)))
-            }
-            if (Array.isArray(o.items)) {
-              o.items.forEach((it: any) => {
-                if (it.slot_ids && Array.isArray(it.slot_ids)) {
-                  it.slot_ids.forEach((id: any) => bookedSlotIds.add(String(id)))
-                }
-                if (it.item_type === 'booking' && it.id) {
-                  bookedSlotIds.add(String(it.id))
-                }
-              })
-            }
-          }
-        })
-      }
-    }
-  } catch {}
-
-  let idCounter = 1
-  DEFAULT_ADMIN_COURTS.forEach((court) => {
-    times.forEach((t) => {
-      const slotId = idCounter++
-      const price = t.peak ? court.peak_hourly_rate : court.hourly_rate
-      let status: 'available' | 'held' | 'booked' | 'locked' | 'in_use' = 'available'
-      if (bookedSlotIds.has(String(slotId))) {
-        status = 'booked'
-      }
-
-      timeSlots.push({
-        id: slotId,
-        court_id: court.id,
-        date,
-        start_time: t.start,
-        end_time: t.end,
-        price,
-        is_peak: t.peak,
-        status,
-        held_expires_at: null,
-      })
-    })
-  })
-
-  return timeSlots
+function extractApiError(err: any, fallback: string): string {
+  return (
+    err?.response?.data?.message ||
+    err?.response?.data?.error?.message ||
+    err?.message ||
+    fallback
+  )
 }
 
 function normalizeAdminProduct(p: any): Product {
-  const cat = p.category || (p.categoryId === 1 ? { id: 1, name: "Vợt Pickleball", slug: "vot-pickleball" }
-    : p.categoryId === 2 ? { id: 2, name: "Bóng Pickleball", slug: "bong-pickleball" }
-    : p.categoryId === 3 ? { id: 3, name: "Phụ kiện & Bao vợt", slug: "phu-kien-bao-vot" }
-    : p.categoryId === 4 ? { id: 4, name: "Quần áo & Trang phục", slug: "quan-ao-trang-phuc" }
-    : p.categoryId === 5 ? { id: 5, name: "Đồ uống & Đồ ăn", slug: "do-uong-do-an" }
-    : p.categoryId === 6 ? { id: 6, name: "Thiết bị & Dịch vụ cho thuê", slug: "thiet-bi-dich-vu-cho-thue" }
-    : undefined);
+  const cat =
+    p.category ||
+    (p.categoryId === 1
+      ? { id: 1, name: 'Vợt Pickleball', slug: 'vot-pickleball' }
+      : p.categoryId === 2
+        ? { id: 2, name: 'Bóng Pickleball', slug: 'bong-pickleball' }
+        : p.categoryId === 3
+          ? { id: 3, name: 'Phụ kiện & Bao vợt', slug: 'phu-kien-bao-vot' }
+          : p.categoryId === 4
+            ? { id: 4, name: 'Quần áo & Trang phục', slug: 'quan-ao-trang-phuc' }
+            : p.categoryId === 5
+              ? { id: 5, name: 'Đồ uống & Đồ ăn', slug: 'do-uong-do-an' }
+              : p.categoryId === 6
+                ? { id: 6, name: 'Thiết bị & Dịch vụ cho thuê', slug: 'thiet-bi-dich-vu-cho-thue' }
+                : undefined)
 
-  const slug = (p.slug || '').toLowerCase();
-  const catSlug = (cat?.slug || '').toLowerCase();
-  const catName = (cat?.name || '').toLowerCase();
+  const slug = (p.slug || '').toLowerCase()
+  const catSlug = (cat?.slug || '').toLowerCase()
+  const catName = (cat?.name || '').toLowerCase()
 
-  const isDrink = p.item_type === 'drink_food' || p.itemType === 'drink_food' || p.categoryId === 5 || cat?.id === 5 || catSlug.includes('do-uong') || catName.includes('đồ uống') || catName.includes('đồ ăn') || slug.includes('pocari') || slug.includes('revive') || slug.includes('lavie') || slug.includes('red-bull') || slug.includes('dua') || slug.includes('tra-chanh') || slug.includes('coffee') || slug.includes('granola') || slug.includes('snickers') || slug.includes('banana') || slug.includes('dole');
+  const isDrink =
+    p.item_type === 'drink_food' ||
+    p.itemType === 'drink_food' ||
+    p.categoryId === 5 ||
+    cat?.id === 5 ||
+    catSlug.includes('do-uong') ||
+    catName.includes('đồ uống') ||
+    catName.includes('đồ ăn') ||
+    slug.includes('pocari') ||
+    slug.includes('revive') ||
+    slug.includes('lavie') ||
+    slug.includes('red-bull') ||
+    slug.includes('dua') ||
+    slug.includes('tra-chanh') ||
+    slug.includes('coffee') ||
+    slug.includes('granola') ||
+    slug.includes('snickers') ||
+    slug.includes('banana') ||
+    slug.includes('dole')
 
-  const isRental = p.item_type === 'rental' || p.itemType === 'rental' || p.categoryId === 6 || cat?.id === 6 || catSlug.includes('thue') || catName.includes('thuê') || slug.includes('thue-');
+  const isRental =
+    p.item_type === 'rental' ||
+    p.itemType === 'rental' ||
+    p.categoryId === 6 ||
+    cat?.id === 6 ||
+    catSlug.includes('thue') ||
+    catName.includes('thuê') ||
+    slug.includes('thue-')
 
-  const itemType: 'product' | 'rental' | 'drink_food' = isDrink ? 'drink_food' : (isRental ? 'rental' : 'product');
+  const itemType: 'product' | 'rental' | 'drink_food' = isDrink
+    ? 'drink_food'
+    : isRental
+      ? 'rental'
+      : 'product'
 
-  let imageUrl = p.image_url || p.imageUrl;
+  let imageUrl = p.image_url || p.imageUrl
   if (!imageUrl && p.images) {
     try {
-      const parsed = typeof p.images === 'string' ? JSON.parse(p.images) : p.images;
-      if (Array.isArray(parsed) && parsed.length > 0) imageUrl = parsed[0];
+      const parsed = typeof p.images === 'string' ? JSON.parse(p.images) : p.images
+      if (Array.isArray(parsed) && parsed.length > 0) imageUrl = parsed[0]
     } catch {}
   }
 
-  const price = Number(p.price || p.base_price || p.basePrice || 0);
+  if (
+    imageUrl === '/images/pickleball_carbon_technology.png' &&
+    String(p.name || '').toLowerCase().includes('vợt')
+  ) {
+    imageUrl = '/images/pickleball_paddles_collection.jpg'
+  }
 
-  const variants: ProductVariant[] = Array.isArray(p.variants) && p.variants.length > 0
-    ? p.variants.map((v: any) => ({
-        id: v.id || (p.id * 100 + 1),
-        sku: v.sku || `SKU-${p.id}`,
-        color: v.color || '',
-        weight: v.weight || '',
-        option_name: v.option_name || v.optionName || 'Quy cách',
-        option_value: v.option_value || v.optionValue || 'Tiêu chuẩn',
-        price: Number(v.price || v.priceOverride || price),
-        stock_quantity: v.stock_quantity ?? v.stockQty ?? 50,
-      }))
-    : [{
-        id: p.id * 100 + 1,
-        sku: `SKU-${p.id}`,
-        color: '',
-        weight: '',
-        option_name: 'Quy cách',
-        option_value: 'Tiêu chuẩn',
-        price: price,
-        stock_quantity: 50,
-      }];
+  const price = Number(p.price ?? p.base_price ?? p.basePrice ?? 0)
+
+  const variants: ProductVariant[] =
+    Array.isArray(p.variants) && p.variants.length > 0
+      ? p.variants.map((v: any) => ({
+          id: Number(v.id || p.id * 100 + 1),
+          sku: v.sku || `SKU-${p.id}`,
+          color: v.color || '',
+          weight: v.weight || '',
+          option_name: v.option_name || v.optionName || 'Quy cách',
+          option_value: v.option_value || v.optionValue || 'Tiêu chuẩn',
+          price: Number(v.price ?? v.priceOverride ?? price),
+          stock_quantity: Number(v.stock_quantity ?? v.stockQty ?? 0),
+        }))
+      : [
+          {
+            id: Number(p.id) * 100 + 1,
+            sku: `SKU-${p.id}`,
+            color: '',
+            weight: '',
+            option_name: 'Quy cách',
+            option_value: 'Tiêu chuẩn',
+            price,
+            stock_quantity: 0,
+          },
+        ]
+
+  const totalStock = variants.reduce((sum, v) => sum + (v.stock_quantity || 0), 0)
+  const isActive = !p.status || String(p.status).toLowerCase() === 'active'
 
   return {
     ...p,
+    id: Number(p.id),
     category: cat,
+    brand: p.brand,
     item_type: itemType,
-    image_url: imageUrl || (isDrink ? '/images/pocari_sweat_500ml.jpg' : '/images/pickleball_paddle_joola.jpg'),
-    price: price,
+    image_url:
+      imageUrl ||
+      (isDrink ? '/images/pocari_sweat_500ml.jpg' : '/images/pickleball_paddle_joola.jpg'),
+    price,
     base_price: price,
-    in_stock: p.in_stock !== undefined ? Boolean(p.in_stock) : true,
-    variants: variants,
-  };
+    short_description: p.short_description || p.shortDescription || '',
+    description: p.description || p.short_description || p.shortDescription || '',
+    in_stock: isActive && totalStock > 0,
+    variants,
+  }
 }
 
 export const adminService = {
   getCourts: async (): Promise<Court[]> => {
     try {
-      const res = await api.get<ApiResponse<Court[]>>('/courts')
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
+      const res = await api.get<ApiResponse<any[]>>('/admin/courts')
+      if (Array.isArray(res.data?.data) && res.data.data.length > 0) {
         return res.data.data
       }
-      return DEFAULT_ADMIN_COURTS
     } catch {
-      return DEFAULT_ADMIN_COURTS
+      try {
+        const pubRes = await api.get<ApiResponse<any[]>>('/courts')
+        if (Array.isArray(pubRes.data?.data) && pubRes.data.data.length > 0) {
+          return pubRes.data.data
+        }
+      } catch {}
     }
+    return DEFAULT_ADMIN_COURTS
   },
 
   getSlots: async (date: string): Promise<TimeSlot[]> => {
-    try {
-      const res = await api.get<ApiResponse<TimeSlot[]>>('/slots', { params: { date } })
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
-        return res.data.data
-      }
-      return generateDefaultAdminSlots(date)
-    } catch {
-      return generateDefaultAdminSlots(date)
+    const res = await api.get<ApiResponse<any[]>>('/slots', { params: { date } })
+    if (Array.isArray(res.data?.data)) {
+      return res.data.data.map((s: any) => ({
+        id: Number(s.id),
+        court_id: Number(s.court_id ?? s.courtId ?? 0),
+        date: String(s.date || date),
+        start_time: String(s.start_time ?? s.startTime ?? ''),
+        end_time: String(s.end_time ?? s.endTime ?? ''),
+        price: Number(s.price ?? 140000),
+        is_peak: Boolean(s.is_peak ?? s.isPeak),
+        status: s.status || 'available',
+        held_expires_at: s.held_expires_at ?? s.heldExpiresAt ?? null,
+      }))
     }
+    return []
   },
 
   getProducts: async (): Promise<Product[]> => {
     try {
-      const res = await api.get<ApiResponse<Product[]>>('/products?per_page=100')
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length >= 30) {
+      const res = await api.get<ApiResponse<any[]>>('/admin/products')
+      if (Array.isArray(res.data?.data) && res.data.data.length > 0) {
         return res.data.data.map(normalizeAdminProduct)
       }
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
-        const apiNormalized = res.data.data.map(normalizeAdminProduct)
-        const apiSlugs = new Set(apiNormalized.map((p) => p.slug))
-        const missing = DEFAULT_ADMIN_PRODUCTS.filter((p) => !apiSlugs.has(p.slug))
-        return [...apiNormalized, ...missing]
-      }
-      return DEFAULT_ADMIN_PRODUCTS
     } catch {
-      return DEFAULT_ADMIN_PRODUCTS
+      try {
+        const pubRes = await api.get<ApiResponse<any[]>>('/products')
+        if (Array.isArray(pubRes.data?.data) && pubRes.data.data.length > 0) {
+          return pubRes.data.data.map(normalizeAdminProduct)
+        }
+      } catch {}
     }
+    return DEFAULT_ADMIN_PRODUCTS
   },
 
-  posCheckout: async (payload: PosCheckoutRequest): Promise<{ order_code: string }> => {
+  posCheckout: async (
+    payload: PosCheckoutPayload
+  ): Promise<{ order_code: string; total_amount: number; payment_status: string }> => {
     try {
-      const res = await api.post<ApiResponse<{ order_code: string }>>('/checkout', payload)
-      return res.data.data
-    } catch {
-      return { order_code: `POS-${Math.floor(10000 + Math.random() * 90000)}` }
-    }
-  },
-
-  verifyCheckIn: async (code: string): Promise<{ success: boolean; message: string }> => {
-    try {
-      const res = await api.post<ApiResponse<{ success: boolean; message: string }>>('/checkin/scan', { code })
-      return res.data.data
-    } catch {
-      return { success: true, message: `Check-in thành công cho mã đặt sân #${code}` }
-    }
-  },
-
-  createProduct: async (productData: Partial<Product> & { stock_quantity?: number; sku?: string }): Promise<Product> => {
-    try {
-      const res = await api.post<ApiResponse<Product>>('/admin/products', productData)
-      return res.data.data
-    } catch {
+      const res = await api.post<ApiResponse<any>>('/admin/pos/checkout', payload)
+      const data = res.data?.data || res.data
       return {
-        id: Date.now(),
-        name: productData.name || 'Sản phẩm mới',
-        slug: (productData.name || 'san-pham-moi').toLowerCase().replace(/\s+/g, '-'),
-        price: Number(productData.price) || 0,
-        base_price: Number(productData.price) || 0,
-        image_url: productData.image_url || '/images/pickleball_paddle_joola.jpg',
-        short_description: productData.short_description || '',
-        in_stock: true,
-        category: { name: productData.category?.name || 'Vợt Pickleball' },
-        variants: [
-          {
-            id: Date.now() + 1,
-            sku: productData.sku || 'SKU-NEW',
-            color: 'Mặc định',
-            weight: 'Tiêu chuẩn',
-            option_name: 'Phiên bản',
-            option_value: 'Tiêu chuẩn',
-            price: Number(productData.price) || 0,
-            stock_quantity: productData.stock_quantity || 10,
-          },
-        ],
+        order_code: data.order_code || data.orderCode,
+        total_amount: Number(data.total_amount ?? data.totalAmount ?? 0),
+        payment_status: data.payment_status || 'paid',
       }
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể thanh toán hóa đơn POS trên máy chủ.'))
     }
   },
 
-  updateProduct: async (id: number, productData: Partial<Product>): Promise<Product> => {
+  verifyCheckIn: async (code: string): Promise<any> => {
     try {
-      const res = await api.put<ApiResponse<Product>>(`/admin/products/${id}`, productData)
-      return res.data.data
-    } catch {
-      return productData as Product
+      const res = await api.post<ApiResponse<any>>('/admin/checkin/scan', { code })
+      return res.data?.data || res.data
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Mã vé check-in không hợp lệ hoặc đã được sử dụng.'))
     }
   },
 
-  adjustStock: async (id: number, changeQty: number, type: 'in' | 'out' | 'adjust', notes?: string): Promise<Product> => {
+  scanCheckIn: async (qrToken: string): Promise<any> => {
     try {
-      const res = await api.post<ApiResponse<Product>>(`/admin/products/${id}/stock`, { change_qty: changeQty, type, notes })
-      return res.data.data
-    } catch {
-      throw new Error('Không thể điều chỉnh tồn kho')
+      const res = await api.post<ApiResponse<any>>('/admin/checkin/scan', { qr_token: qrToken })
+      return res.data?.data || res.data
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Mã vé check-in không hợp lệ hoặc đã được sử dụng.'))
     }
   },
 
-  toggleCourtLock: async (courtId: number, status: 'active' | 'maintenance'): Promise<{ id: number; status: string }> => {
+  createProduct: async (payload: Record<string, any>): Promise<Product> => {
     try {
-      const res = await api.post<ApiResponse<{ id: number; status: string }>>(`/admin/courts/${courtId}/lock`, { status })
+      const res = await api.post<ApiResponse<any>>('/admin/products', payload)
+      return normalizeAdminProduct(res.data.data)
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể thêm sản phẩm mới vào cơ sở dữ liệu.'))
+    }
+  },
+
+  updateProduct: async (id: number, payload: Record<string, any>): Promise<Product> => {
+    try {
+      const res = await api.put<ApiResponse<any>>(`/admin/products/${id}`, payload)
+      return normalizeAdminProduct(res.data.data)
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể cập nhật thông tin sản phẩm.'))
+    }
+  },
+
+  deleteProduct: async (id: number): Promise<void> => {
+    try {
+      await api.delete(`/admin/products/${id}`)
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể xóa sản phẩm khỏi kho.'))
+    }
+  },
+
+  adjustStock: async (
+    id: number,
+    changeQty: number,
+    type: 'in' | 'out' | 'adjust',
+    notes?: string,
+    variantId?: number
+  ): Promise<Product> => {
+    try {
+      const res = await api.post<ApiResponse<any>>(`/admin/products/${id}/stock`, {
+        change_qty: changeQty,
+        type,
+        notes,
+        variant_id: variantId,
+      })
+      return normalizeAdminProduct(res.data.data)
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể điều chỉnh tồn kho trên cơ sở dữ liệu.'))
+    }
+  },
+
+  toggleCourtLock: async (
+    courtId: number,
+    status: 'active' | 'maintenance'
+  ): Promise<{ id: number; status: string; name?: string }> => {
+    try {
+      const res = await api.post<ApiResponse<any>>(`/admin/courts/${courtId}/lock`, { status })
       return res.data.data
-    } catch {
-      return { id: courtId, status }
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể cập nhật trạng thái khóa/bảo trì sân.'))
     }
   },
 
   getAdminOrders: async (): Promise<any[]> => {
-    try {
-      const res = await api.get<ApiResponse<any[]>>('/admin/orders')
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
-        return res.data.data
-      }
-      const saved = localStorage.getItem('demopick_orders_admin')
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved)
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed
-        } catch {}
-      }
-      return []
-    } catch {
-      const saved = localStorage.getItem('demopick_orders_admin')
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved)
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed
-        } catch {}
-      }
-      return []
-    }
+    const res = await api.get<ApiResponse<any[]>>('/admin/orders')
+    return Array.isArray(res.data?.data) ? res.data.data : []
   },
 
   updateOrderStatus: async (orderId: number | string, status: string): Promise<any> => {
     try {
       const res = await api.put<ApiResponse<any>>(`/admin/orders/${orderId}/status`, { status })
       return res.data.data
-    } catch {
-      return { id: orderId, status }
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể cập nhật trạng thái đơn hàng.'))
+    }
+  },
+
+  confirmOrderPayment: async (orderCode: string): Promise<any> => {
+    try {
+      const res = await api.post<ApiResponse<any>>(`/orders/${orderCode}/confirm-payment`)
+      return res.data?.data || res.data
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể xác nhận thanh toán đơn hàng trên máy chủ.'))
     }
   },
 
@@ -430,108 +422,92 @@ export const adminService = {
       const res = await api.post<ApiResponse<any>>(`/admin/orders/${orderCode}/cancel`, { reason })
       return res.data?.data || res.data
     } catch (err: any) {
-      const status = err?.response?.status
-      if (status === 404 || status === 500) {
-        try {
-          const fallbackRes = await api.post<ApiResponse<any>>(`/orders/${orderCode}/cancel`, { reason })
-          return fallbackRes.data?.data || fallbackRes.data
-        } catch (fbErr: any) {
-          throw fbErr
-        }
-      }
-      throw err
+      const fallbackRes = await api.post<ApiResponse<any>>(`/orders/${orderCode}/cancel`, { reason })
+      return fallbackRes.data?.data || fallbackRes.data
     }
   },
 
-  confirmRefund: async (orderCode: string, params?: { refund_trans_id?: string; refund_note?: string }): Promise<any> => {
+  confirmRefund: async (
+    orderCode: string,
+    params?: { refund_trans_id?: string; refund_note?: string }
+  ): Promise<any> => {
     try {
       const res = await api.post<ApiResponse<any>>(`/admin/orders/${orderCode}/refund`, params || {})
       return res.data.data
     } catch (err: any) {
-      const msg = err.response?.data?.message || 'Lỗi khi xác nhận hoàn tiền.'
-      throw new Error(msg)
+      throw new Error(extractApiError(err, 'Lỗi khi xác nhận hoàn tiền.'))
     }
   },
 
   getRevenueReport: async (): Promise<any> => {
-    try {
-      const res = await api.get<ApiResponse<any>>('/admin/reports/revenue')
-      return res.data.data
-    } catch {
-      return { total_revenue: 125000000, court_revenue: 75000000, shop_revenue: 50000000 }
-    }
+    const res = await api.get<ApiResponse<any>>('/admin/reports/revenue')
+    return res.data.data
   },
 
   getLiveCourtStatus: async (): Promise<LiveCourtItem[]> => {
     try {
       const res = await api.get<ApiResponse<LiveCourtItem[]>>('/admin/courts/live-status')
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
+      if (Array.isArray(res.data?.data) && res.data.data.length > 0) {
         return res.data.data
       }
-      return DEFAULT_ADMIN_LIVE_COURTS
-    } catch {
-      return DEFAULT_ADMIN_LIVE_COURTS
-    }
+    } catch {}
+    return DEFAULT_ADMIN_LIVE_COURTS
   },
 
   getUsers: async (): Promise<any[]> => {
-    try {
-      const res = await api.get<ApiResponse<any[]>>('/admin/users')
-      if (res.data?.data && Array.isArray(res.data.data) && res.data.data.length > 0) {
-        return res.data.data
-      }
-      const saved = localStorage.getItem('demopick_system_users_v2')
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved)
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed
-        } catch {}
-      }
-      return []
-    } catch {
-      const saved = localStorage.getItem('demopick_system_users_v2')
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved)
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed
-        } catch {}
-      }
-      return []
-    }
+    const res = await api.get<ApiResponse<any[]>>('/admin/users')
+    return Array.isArray(res.data?.data) ? res.data.data : []
   },
 
-  startCourtSession: async (courtId: number, data: {
-    customer_name?: string
-    customer_phone?: string
-    duration_minutes?: number
-    hourly_rate?: number
-    booking_id?: number
-    notes?: string
-  }): Promise<any> => {
+  startCourtSession: async (
+    courtId: number,
+    data: {
+      customer_name?: string
+      customer_phone?: string
+      duration_minutes?: number
+      hourly_rate?: number
+      booking_id?: number
+      notes?: string
+    }
+  ): Promise<any> => {
     try {
       const res = await api.post<ApiResponse<any>>(`/admin/courts/${courtId}/start-session`, data)
       return res.data.data
-    } catch {
-      const now = new Date()
-      const startTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`
-      return {
-        session_id: Date.now(),
-        court_id: courtId,
-        customer_name: data.customer_name || "Khách vãng lai",
-        customer_phone: data.customer_phone || "",
-        start_time: startTimeStr,
-        status: "in_use",
-      }
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể bắt đầu phiên chơi trên sân này.'))
     }
   },
 
-  stopCourtSession: async (courtId: number, sessionData?: {
-    court_name?: string
-    duration_minutes?: number
-    exact_minutes?: number
-    total_price?: number
-    time_range?: string
-  }): Promise<{
+  extendCourtSession: async (courtId: number, addMinutes: number): Promise<any> => {
+    try {
+      const res = await api.post<ApiResponse<any>>(`/admin/courts/${courtId}/extend-session`, {
+        add_minutes: addMinutes,
+      })
+      return res.data.data
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể gia hạn giờ chơi trên máy chủ.'))
+    }
+  },
+
+  saveCourtTabItems: async (courtId: number, items: any[]): Promise<any> => {
+    try {
+      const res = await api.post<ApiResponse<any>>(`/admin/courts/${courtId}/tab-items`, { items })
+      return res.data.data
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể lưu danh sách món gọi thêm cho sân.'))
+    }
+  },
+
+  stopCourtSession: async (
+    courtId: number,
+    sessionData?: {
+      court_name?: string
+      duration_minutes?: number
+      exact_minutes?: number
+      total_price?: number
+      time_range?: string
+    }
+  ): Promise<{
     session: any
     court_name: string
     duration_minutes: number
@@ -539,57 +515,16 @@ export const adminService = {
     total_price: number
     formatted_price: string
     time_range: string
+    tab_items?: any[]
   }> => {
     try {
-      const res = await api.post<ApiResponse<any>>(`/admin/courts/${courtId}/stop-session`, sessionData || {})
-      const d = res.data?.data
-      if (d && d.total_price !== undefined) {
-        return d
-      }
-    } catch {
-      // offline / mock fallback
-    }
-
-    const courtNames: Record<number, string> = {
-      1: "Sân Pickleball A1",
-      2: "Sân Pickleball A2",
-      3: "Sân Pickleball B1",
-      4: "Sân Pickleball B2",
-      5: "Sân Pickleball C1",
-      6: "Sân Pickleball C2",
-      7: "Sân Pickleball D1",
-      8: "Sân Pickleball D2",
-    }
-    const finalName = sessionData?.court_name || courtNames[courtId] || `Sân ${courtId}`
-    const finalDuration = sessionData?.duration_minutes ?? 60
-    const finalExact = sessionData?.exact_minutes ?? finalDuration
-    const rate = (courtId === 5 || courtId === 6) ? 180000 : 140000
-    const finalPrice = sessionData?.total_price ?? Math.round((finalDuration / 60) * rate)
-
-    return {
-      session: { id: Date.now(), court_id: courtId },
-      court_name: finalName,
-      duration_minutes: finalDuration,
-      exact_minutes: finalExact,
-      total_price: finalPrice,
-      formatted_price: `${new Intl.NumberFormat("vi-VN").format(finalPrice)} đ`,
-      time_range: sessionData?.time_range || `Vừa kết thúc (${finalDuration}p)`,
-    }
-  },
-
-  scanCheckIn: async (qrToken: string): Promise<any> => {
-    try {
-      const res = await api.post<ApiResponse<any>>('/admin/checkin/scan', { qr_token: qrToken })
+      const res = await api.post<ApiResponse<any>>(
+        `/admin/courts/${courtId}/stop-session`,
+        sessionData || {}
+      )
       return res.data.data
-    } catch {
-      return {
-        success: true,
-        booking_code: qrToken.toUpperCase(),
-        court_name: "Sân Pickleball C1",
-        customer_name: "CLB Doanh Nhân SG",
-        time: "18:00 - 20:00",
-        message: "Check-in thành công! Khách đã vào sân.",
-      }
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể chốt phiên chơi sân trên máy chủ.'))
     }
   },
 
@@ -611,10 +546,6 @@ export const adminService = {
         enabled: d?.enabled ?? d?.is_enabled ?? true,
       }
     } catch {
-      const saved = localStorage.getItem('demopick_vietqr_setting')
-      if (saved) {
-        try { return JSON.parse(saved) } catch {}
-      }
       return {
         bankId: 'ICB',
         bankName: 'VietinBank (Ngân Hàng Công Thương)',
@@ -632,12 +563,12 @@ export const adminService = {
     accountName: string
     enabled: boolean
   }): Promise<any> => {
-    localStorage.setItem('demopick_vietqr_setting', JSON.stringify(setting))
     try {
       const res = await api.put<ApiResponse<any>>('/admin/settings/vietqr', setting)
+      localStorage.setItem('demopick_vietqr_setting', JSON.stringify(setting))
       return res.data.data
-    } catch {
-      return setting
+    } catch (err: any) {
+      throw new Error(extractApiError(err, 'Không thể lưu cấu hình VietQR lên máy chủ.'))
     }
   },
 

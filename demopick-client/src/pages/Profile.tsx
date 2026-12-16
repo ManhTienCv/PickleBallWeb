@@ -25,6 +25,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
+import { useAuthModalStore } from '@/stores/useAuthModalStore'
 import { orderService, Order } from '@/services/order.service'
 import { addressService, UserAddress } from '@/services/address.service'
 import OrderReceiptModal from '@/components/OrderReceiptModal'
@@ -119,7 +120,10 @@ export default function Profile() {
           </div>
           <h2 className="text-xl font-bold">Vui lòng đăng nhập</h2>
           <p className="text-sm text-slate-500">Bạn cần đăng nhập để xem và quản lý thông tin tài khoản cá nhân.</p>
-          <Button onClick={() => navigate('/login')} className="w-full bg-[#27c372] hover:bg-[#22c55e] text-white">
+          <Button
+            onClick={() => useAuthModalStore.getState().openLogin()}
+            className="w-full bg-[#27c372] hover:bg-[#22c55e] text-white cursor-pointer"
+          >
             Đăng nhập ngay
           </Button>
         </div>

@@ -100,6 +100,7 @@ export default function CheckoutPage() {
   const [streetAddress, setStreetAddress] = useState('')
   const [note, setNote] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [momoFallbackNotice, setMomoFallbackNotice] = useState<string | null>(null)
 
   // Realtime GHN calculated fee
   const [ghnShippingFee, setGhnShippingFee] = useState(28000)
@@ -276,6 +277,11 @@ export default function CheckoutPage() {
   // Handle proceed to payment or confirm COD
   const handleProceedToPayment = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!authHelpers.isAuthenticated()) {
+      toast.info('Vui lòng đăng nhập tài khoản để hoàn tất đặt hàng.')
+      useAuthModalStore.getState().openLogin()
+      return
+    }
     if (!customerName.trim() || !customerPhone.trim() || !streetAddress.trim()) {
       toast.error('Vui lòng nhập đầy đủ họ tên, số điện thoại và địa chỉ nhận hàng')
       return
@@ -296,9 +302,11 @@ export default function CheckoutPage() {
           ? cart.items.map((it) => ({
             id: it.id,
             product_id: it.product?.id || it.id,
+            variant_id: (it as any).variant_id || (it as any).variant?.id || it.id,
             name: it.product?.name || 'Sản phẩm Pickleball',
             quantity: it.quantity,
             price: it.unit_price || it.product?.price || (it.quantity > 0 ? Math.round(it.subtotal / it.quantity) : it.subtotal),
+            item_type: 'product' as const,
           }))
           : []
 
@@ -340,15 +348,9 @@ export default function CheckoutPage() {
 
       let orderItems = [...productItems, ...holdItems]
       if (orderItems.length === 0) {
-        orderItems = [
-          {
-            id: 1,
-            product_id: 1,
-            name: 'Thiết bị Pickleball Club',
-            quantity: 1,
-            price: grandTotal || 550000,
-          },
-        ]
+        toast.error('Giỏ hàng và lịch giữ sân của bạn đang trống. Vui lòng chọn sản phẩm hoặc khung giờ sân trước.')
+        setIsSubmitting(false)
+        return
       }
 
       // 1. Gửi request tạo đơn hàng lên Fullstack Server
@@ -379,6 +381,7 @@ export default function CheckoutPage() {
       // Dọn dẹp giỏ hàng & giữ chỗ sau khi tạo đơn thành công
       cartService.clearCart()
       localStorage.removeItem('demopick_current_hold')
+      localStorage.removeItem('pickleball_checkout_expires_at')
       localStorage.removeItem('checkout_timer_expiry')
 
       if (paymentMethod === 'cod' && holdSlotIds.length > 0) {
@@ -466,31 +469,35 @@ export default function CheckoutPage() {
       if (paymentMethod === 'vietqr') {
         resetTimer()
         toast.success('Đang tạo mã VietQR thanh toán...')
+        const finalAmount = result.totalAmount || grandTotal
         setTimeout(() => {
-          navigate(`/payment/vietqr?orderId=${orderCode}&amount=${grandTotal}`, {
+          navigate(`/payment/vietqr?orderId=${orderCode}&amount=${finalAmount}`, {
             state: {
               orderCode,
-              amount: grandTotal,
+              amount: finalAmount,
               customerName,
               customerPhone,
               shippingAddress: fullShippingAddress,
               items: orderItems,
             },
           })
-        }, 500)
+        }, 400)
         return
       }
 
       if (paymentMethod === 'momo') {
         resetTimer()
-        // Cổng MoMo Gateway nội bộ (/payment/momo/gateway) tích hợp giao diện quét mã QR, OTP và giả lập thanh toán
-        // Sử dụng điều hướng nội bộ để đảm bảo 100% không bị lỗi 504 Gateway Time-out từ máy chủ test-payment.momo.vn
-        const targetUrl = `/payment/momo/gateway?orderId=${orderCode}&amount=${grandTotal}`
-
+        const finalAmount = result.totalAmount || grandTotal
+        if (result.payUrl && /^https?:\/\//i.test(result.payUrl)) {
+          toast.success('Đang chuyển hướng sang Cổng thanh toán MoMo...')
+          window.location.href = result.payUrl
+          return
+        }
+        const targetUrl = result.payUrl || `/payment/momo/gateway?orderId=${orderCode}&amount=${finalAmount}`
         toast.success('Đang chuyển hướng sang Cổng thanh toán MoMo...')
         setTimeout(() => {
           navigate(targetUrl)
-        }, 800)
+        }, 500)
         return
       }
 
@@ -511,7 +518,32 @@ export default function CheckoutPage() {
         },
       })
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Không thể tạo đơn hàng. Vui lòng thử lại.')
+      const status = err?.response?.status
+      const backendMsg =
+        err?.response?.data?.message ||
+        err?.response?.data?.error?.message ||
+        err?.message ||
+        'Không thể tạo đơn hàng. Vui lòng thử lại.'
+
+      if (status === 401) {
+        toast.info('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập để hoàn tất đặt hàng.')
+        useAuthModalStore.getState().openLogin()
+      } else if (paymentMethod === 'momo' && (status === 502 || backendMsg.toLowerCase().includes('momo'))) {
+        setMomoFallbackNotice(backendMsg)
+        toast.error(backendMsg, {
+          duration: 8000,
+          action: {
+            label: 'Chuyển sang VietQR',
+            onClick: () => {
+              setPaymentMethod('vietqr')
+              setMomoFallbackNotice(null)
+              toast.success('Đã chuyển phương thức thanh toán sang Quét Mã VietQR Napas 24/7!')
+            },
+          },
+        })
+      } else {
+        toast.error(backendMsg)
+      }
     } finally {
       setIsSubmitting(false)
       setShowConfirmOrderModal(false)
@@ -547,29 +579,44 @@ export default function CheckoutPage() {
                   : 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700'
                   }`}
               >
-                {isExpired ? 'Hết giờ' : '20 phút'}
+                {isExpired ? 'Hết giờ' : '10 phút'}
               </Badge>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">
               {isExpired
-                ? 'Đã quá 20 phút giữ chỗ. Vui lòng bấm gia hạn hoặc quay về giỏ hàng để cập nhật.'
-                : 'Vui lòng hoàn tất thanh toán trước khi thời gian đếm ngược kết thúc (tự động duy trì khi tải lại trang).'}
+                ? hasCourtBooking
+                  ? 'Đã hết 10 phút giữ chỗ ca sân. Vui lòng quay về lịch đặt sân để chọn lại ca mới.'
+                  : 'Đã hết 10 phút phiên thanh toán. Vui lòng bấm gia hạn hoặc quay về giỏ hàng.'
+                : 'Vui lòng hoàn tất thanh toán trước khi thời gian đếm ngược 10 phút kết thúc.'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto">
           {isExpired && (
-            <Button
-              size="sm"
-              onClick={() => {
-                extendTimer()
-                toast.success('Đã gia hạn thêm 20 phút giữ chỗ thanh toán!')
-              }}
-              className="h-9 px-3 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer"
-            >
-              Gia Hạn 20 Phút
-            </Button>
+            hasCourtBooking ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  resetTimer()
+                  navigate('/booking')
+                }}
+                className="h-9 px-3 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer"
+              >
+                Chọn Lại Ca Sân
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                onClick={() => {
+                  extendTimer()
+                  toast.success('Đã gia hạn thêm 10 phút phiên thanh toán!')
+                }}
+                className="h-9 px-3 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer"
+              >
+                Gia Hạn 10 Phút
+              </Button>
+            )
           )}
           <div
             className={`flex items-center gap-2 bg-white dark:bg-card px-4 py-2 rounded-xl border shadow-inner ${isExpired
@@ -879,6 +926,27 @@ export default function CheckoutPage() {
               Phương Thức Thanh Toán Bảo Mật
             </h3>
 
+            {momoFallbackNotice && (
+              <div className="p-3.5 rounded-2xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>{momoFallbackNotice}</span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setPaymentMethod('vietqr')
+                    setMomoFallbackNotice(null)
+                    toast.success('Đã chuyển sang Quét Mã VietQR Napas 24/7!')
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shrink-0 cursor-pointer"
+                >
+                  Chuyển sang VietQR ngay
+                </Button>
+              </div>
+            )}
+
             <RadioGroup
               value={paymentMethod}
               onValueChange={(val: any) => setPaymentMethod(val)}
@@ -1144,10 +1212,14 @@ export default function CheckoutPage() {
                 {isSubmitting
                   ? 'Đang xử lý...'
                   : isExpired
-                    ? 'Phiên Đã Hết Hạn - Bấm Gia Hạn'
+                    ? hasCourtBooking
+                      ? 'Hết Hạn Giữ Sân - Chọn Lại Ca'
+                      : 'Phiên Đã Hết Hạn - Bấm Gia Hạn'
                     : paymentMethod === 'momo'
-                      ? 'Thanh toán MoMo'
-                      : 'Xác Nhận Đặt Hàng COD'}
+                      ? 'Thanh Toán Ví MoMo'
+                      : paymentMethod === 'vietqr'
+                        ? 'Đặt Hàng & Quét Mã VietQR'
+                        : 'Xác Nhận Đặt Hàng COD'}
               </span>
               <ArrowRight className="h-4.5 w-4.5" />
             </Button>
@@ -1217,7 +1289,7 @@ export default function CheckoutPage() {
         }}
         onExtend={() => {
           extendTimer()
-          toast.success('Đã gia hạn thêm 20 phút giữ chỗ thanh toán!')
+          toast.success('Đã gia hạn thêm 10 phút phiên thanh toán!')
         }}
       />
 

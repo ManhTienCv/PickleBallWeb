@@ -20,6 +20,8 @@ import {
   Star,
   Ticket,
   Users,
+  Menu,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import CheckInDialog from "@/components/CheckInDialog";
@@ -107,7 +109,12 @@ const AppLayout = ({ children, title, subtitle, headerRight, noScroll = false }:
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const [checkInOpen, setCheckInOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const navRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    setMobileSidebarOpen(false);
+  }, [location.pathname, location.search]);
 
   // Restore sidebar scroll position synchronously before paint on route change
   useLayoutEffect(() => {
@@ -205,10 +212,108 @@ const AppLayout = ({ children, title, subtitle, headerRight, noScroll = false }:
     .filter((section) => section.items.length > 0);
 
   return (
-    <div className="flex h-screen bg-slate-100 overflow-hidden font-sans">
-      {/* Sidebar - Collapsible Executive Style (Gemini Inspired) */}
+    <div className="flex h-screen bg-slate-100 overflow-hidden font-sans relative">
+      {/* Mobile Sidebar Backdrop (< 768px) */}
+      {mobileSidebarOpen && (
+        <div
+          onClick={() => setMobileSidebarOpen(false)}
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 md:hidden"
+        />
+      )}
+
+      {/* Mobile Slide-Over Sidebar Drawer (< 768px) */}
+      {mobileSidebarOpen && (
+        <aside className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-[#FAF8F5] text-slate-800 flex flex-col border-r border-slate-200 shadow-2xl md:hidden animate-in slide-in-from-left duration-200">
+          <div className="h-16 border-b border-slate-200/80 flex items-center justify-between px-4 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shadow-sm shrink-0 p-1">
+                <PickleballLogo size={24} />
+              </div>
+              <h1 className="font-bold text-slate-900 text-base tracking-tight truncate">PickleBall Admin</h1>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(false)}
+              aria-label="Đóng menu"
+              className="w-9 h-9 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100"
+            >
+              <X className="w-4.5 h-4.5" />
+            </button>
+          </div>
+
+          <nav className="flex-1 overflow-y-auto p-3 space-y-3">
+            {visibleSections.map((section) => (
+              <div key={section.title} className="space-y-1">
+                <div className="px-3.5 pt-2 pb-1 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400">
+                  {section.title}
+                </div>
+                <div className="space-y-1">
+                  {section.items.map((item) => {
+                    const fullPath = location.pathname + location.search;
+                    let isActive = fullPath === item.path || (location.pathname === item.path && !item.path.includes("?"));
+                    if (!isActive && location.pathname === "/orders" && !location.search) {
+                      if (isStaffOnly && item.path === "/orders?tab=pos") isActive = true;
+                      else if (!isStaffOnly && item.path === "/orders?tab=online") isActive = true;
+                    }
+                    return (
+                      <Link
+                        key={item.path}
+                        to={item.path}
+                        onClick={() => setMobileSidebarOpen(false)}
+                        className={`flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition-colors ${
+                          isActive
+                            ? "bg-emerald-600 text-white font-semibold shadow-sm"
+                            : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 font-medium"
+                        }`}
+                      >
+                        <item.icon className={`w-4 h-4 shrink-0 ${isActive ? "text-white" : "text-emerald-600"}`} />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </nav>
+
+          <div className="border-t border-slate-200/80 p-3 space-y-2.5">
+            <Button
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                setCheckInOpen(true);
+              }}
+              className="w-full gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl shadow-sm h-9 text-xs"
+            >
+              <QrCode className="w-4 h-4 text-white" />
+              <span>Quét mã Check-in</span>
+            </Button>
+
+            <div className="pt-1.5 border-t border-slate-200/60 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-full flex items-center justify-center font-bold text-xs shrink-0">
+                  {user?.name?.charAt(0).toUpperCase() || "P"}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate">{user?.name || "Quản trị viên"}</p>
+                  <p className="text-[10px] text-slate-500 truncate">{isStaffOnly ? "Nhân viên Lễ tân" : "Chủ sân (Admin)"}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={logout}
+                className="p-2 rounded-xl text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                title="Đăng xuất"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </aside>
+      )}
+
+      {/* Desktop Sidebar - Collapsible Executive Style (Hidden on Mobile < 768px) */}
       <aside
-        className={`bg-[#FAF8F5] text-slate-800 flex flex-col shrink-0 border-r border-slate-200/90 shadow-sm relative transition-all duration-300 ease-in-out ${isCollapsed ? "w-20" : "w-64"
+        className={`hidden md:flex bg-[#FAF8F5] text-slate-800 flex-col shrink-0 border-r border-slate-200/90 shadow-sm relative transition-all duration-300 ease-in-out ${isCollapsed ? "w-20" : "w-64"
           }`}
       >
         {/* Header / Brand + Collapse Toggle (Exact 64px h-16 height matching Top Bar) */}
@@ -428,22 +533,32 @@ const AppLayout = ({ children, title, subtitle, headerRight, noScroll = false }:
       </aside>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         {/* Top Bar */}
-        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shrink-0 shadow-sm">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">{title}</h2>
-            {subtitle && <p className="text-xs text-slate-500">{subtitle}</p>}
+        <header className="min-h-16 py-2 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 px-3.5 sm:px-6 shrink-0 shadow-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="Mở menu điều hướng"
+              className="md:hidden w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-lg font-bold text-slate-900 truncate">{title}</h2>
+              {subtitle && <p className="text-[11px] sm:text-xs text-slate-500 truncate">{subtitle}</p>}
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <NotificationBell />
             {headerRight}
           </div>
         </header>
 
         {/* Page Content */}
-        <main className={`flex-1 ${noScroll ? "overflow-hidden p-3.5" : "overflow-auto p-6"} bg-slate-50 flex flex-col min-h-0`}>
+        <main className={`flex-1 ${noScroll ? "overflow-y-auto lg:overflow-hidden p-2.5 sm:p-3.5" : "overflow-y-auto p-3.5 sm:p-6"} bg-slate-50 flex flex-col min-h-0`}>
           {children}
         </main>
 

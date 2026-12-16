@@ -12,11 +12,16 @@ public class EmailSmtpTest {
 
     @Test
     public void testSendEmailDirect() {
+        String smtpPassword = System.getenv("MAIL_PASSWORD");
+        if (smtpPassword == null || smtpPassword.isBlank()) {
+            System.out.println(">>> Bỏ qua test SMTP trực tiếp do chưa đặt biến môi trường MAIL_PASSWORD.");
+            return;
+        }
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
         mailSender.setHost("smtp.gmail.com");
         mailSender.setPort(587);
-        mailSender.setUsername("nvmtein@gmail.com");
-        mailSender.setPassword("rsaegcuzmnruldjs");
+        mailSender.setUsername(System.getenv().getOrDefault("MAIL_USERNAME", "nvmtein@gmail.com"));
+        mailSender.setPassword(smtpPassword);
 
         Properties props = mailSender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");
@@ -102,11 +107,16 @@ public class EmailSmtpTest {
 
     @Test
     public void testSendOtpEmailDirect() {
+        String smtpPassword = System.getenv("MAIL_PASSWORD");
+        if (smtpPassword == null || smtpPassword.isBlank()) {
+            System.out.println(">>> Bỏ qua test OTP SMTP trực tiếp do chưa đặt biến môi trường MAIL_PASSWORD.");
+            return;
+        }
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
         mailSender.setHost("smtp.gmail.com");
         mailSender.setPort(587);
-        mailSender.setUsername("nvmtein@gmail.com");
-        mailSender.setPassword("rsaegcuzmnruldjs");
+        mailSender.setUsername(System.getenv().getOrDefault("MAIL_USERNAME", "nvmtein@gmail.com"));
+        mailSender.setPassword(smtpPassword);
 
         Properties props = mailSender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");

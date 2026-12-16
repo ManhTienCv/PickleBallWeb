@@ -28,13 +28,13 @@ public class User {
     @Column(nullable = false)
     private String password;
 
-    @Column(name = "avatar_url")
+    @Column(name = "avatar_url", columnDefinition = "TEXT", nullable = true)
     private String avatarUrl;
 
     private String status = "active";
 
     @Column(name = "role", length = 30)
-    private String role; // customer, staff, admin
+    private String role = "customer"; // customer, staff, admin
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
@@ -56,16 +56,10 @@ public class User {
     }
 
     public String getRole() {
-        if (this.role != null && !this.role.isBlank() && !"customer".equalsIgnoreCase(this.role)) {
-            return this.role;
+        if (this.role != null && !this.role.isBlank()) {
+            return this.role.trim().toLowerCase();
         }
-        if (this.email != null && (this.email.toLowerCase().contains("admin") || this.email.toLowerCase().contains("manhtien"))) {
-            return "admin";
-        }
-        if (this.email != null && this.email.toLowerCase().contains("staff")) {
-            return "staff";
-        }
-        return this.role != null && !this.role.isBlank() ? this.role : "customer";
+        return "customer";
     }
 
     public void setRole(String role) {

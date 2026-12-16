@@ -230,7 +230,7 @@ export default function CustomerChatWidget() {
       {isOpen && (
         <div
           ref={chatWindowRef}
-          className="w-[350px] sm:w-[380px] h-[500px] bg-card text-card-foreground rounded-3xl shadow-2xl border border-border flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-300"
+          className="w-[350px] sm:w-[380px] max-w-[calc(100vw-2rem)] h-[500px] max-h-[80vh] bg-card text-card-foreground rounded-3xl shadow-2xl border border-border flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-5 duration-300"
         >
           {/* Header */}
           <div className="bg-emerald-600 p-4 text-white flex items-center justify-between shadow-md shrink-0">
@@ -242,7 +242,7 @@ export default function CustomerChatWidget() {
                 <h3 className="font-bold text-sm leading-tight">Hỗ Trợ DemoPick Club</h3>
                 <p className="text-[11px] text-emerald-100 flex items-center gap-1 mt-0.5">
                   <span className="w-2 h-2 bg-emerald-300 rounded-full animate-pulse inline-block"></span>
-                  Trực tuyến | Hotline: 1900 6868
+                  Trực tuyến | Hotline: 1900 8888
                 </p>
               </div>
             </div>
@@ -260,8 +260,8 @@ export default function CustomerChatWidget() {
             <Phone className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <p className="leading-snug">
               Tư vấn viên có thể phản hồi chậm do quá tải. Quý khách cần hỗ trợ gấp vui lòng gọi trực tiếp hotline{' '}
-              <a href="tel:19006868" className="font-bold text-emerald-700 dark:text-emerald-400 underline hover:text-emerald-800">
-                1900 6868
+              <a href="tel:19008888" className="font-bold text-emerald-700 dark:text-emerald-400 underline hover:text-emerald-800">
+                1900 8888
               </a>.
             </p>
           </div>
@@ -285,7 +285,9 @@ export default function CustomerChatWidget() {
                     )}
                     <p className="leading-relaxed whitespace-pre-wrap text-[13px]">{m.message}</p>
                     <p className={`text-[9px] mt-1 text-right ${isAdmin ? "text-muted-foreground" : "text-emerald-100"}`}>
-                      {new Date(m.created_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}
+                      {m.created_at && !isNaN(new Date(m.created_at).getTime())
+                        ? new Date(m.created_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
+                        : m.created_at || ""}
                     </p>
                   </div>
                 </div>

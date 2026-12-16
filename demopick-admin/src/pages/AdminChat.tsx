@@ -12,6 +12,7 @@ import {
   Clock,
   RefreshCw,
   CheckCheck,
+  ArrowLeft,
 } from "lucide-react";
 import api from "@/lib/api";
 import { toast } from "sonner";
@@ -69,6 +70,10 @@ export default function AdminChat() {
     return [];
   });
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
+  const selectedSessionIdRef = useRef<string>("");
+  useEffect(() => {
+    selectedSessionIdRef.current = selectedSessionId;
+  }, [selectedSessionId]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputMessage, setInputMessage] = useState("");
   const [search, setSearch] = useState("");
@@ -93,7 +98,7 @@ export default function AdminChat() {
       const res = await api.get("/admin/chat/conversations");
       if (res.data?.success && Array.isArray(res.data.data)) {
         setConversations(res.data.data);
-        if (!selectedSessionId && res.data.data.length > 0) {
+        if (!selectedSessionId && res.data.data.length > 0 && window.innerWidth >= 768) {
           setSelectedSessionId(res.data.data[0].session_id);
         }
       }
@@ -131,25 +136,23 @@ export default function AdminChat() {
     }
   }, [selectedSessionId]);
 
-  // 2. Mở Server-Sent Events (SSE) stream nhận cập nhật realtime từ Server (Zero Polling)
+  // 2. Mở Server-Sent Events (SSE) stream nhận cập nhật realtime từ Server (Zero Polling, có kèm JWT Admin/Staff)
   useEffect(() => {
     let eventSource: EventSource | null = null;
 
     try {
-      const apiBase = import.meta.env.VITE_API_BASE_URL || "/api/v1";
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/+$/, "");
       const adminToken = localStorage.getItem("demopick_admin_token") || "";
       const queryParams = new URLSearchParams();
       if (adminToken) queryParams.set("token", adminToken);
-      if (selectedSessionId) queryParams.set("session_id", selectedSessionId);
 
       const streamUrl = `${apiBase}/chat/stream?${queryParams.toString()}`;
       eventSource = new EventSource(streamUrl);
 
-      // Nhận tin nhắn mới cho phiên chat đang chọn
       eventSource.addEventListener("message", (e) => {
         try {
           const newMsg: ChatMessage = JSON.parse(e.data);
-          if (newMsg && newMsg.id && newMsg.session_id === selectedSessionId) {
+          if (newMsg && newMsg.id && newMsg.session_id === selectedSessionIdRef.current) {
             setMessages((prev) => {
               if (prev.some((m) => m.id === newMsg.id)) return prev;
               if (
@@ -168,11 +171,10 @@ export default function AdminChat() {
         }
       });
 
-      // Nhận cập nhật danh sách cuộc hội thoại khi có khách nhắn
       eventSource.addEventListener("conversations_updated", (e) => {
         try {
-          const convList: ChatConversation[] = JSON.parse(e.data);
-          if (Array.isArray(convList) && convList.length > 0) {
+          const convList: Conversation[] = JSON.parse(e.data);
+          if (Array.isArray(convList)) {
             setConversations(convList);
           }
         } catch (err) {
@@ -192,7 +194,7 @@ export default function AdminChat() {
         eventSource.close();
       }
     };
-  }, [selectedSessionId]);
+  }, []);
 
   useEffect(() => {
     scrollToBottom();
@@ -261,13 +263,13 @@ export default function AdminChat() {
       headerRight={
         <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 py-1.5 px-3 font-semibold text-xs flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span>Live Chat Console (3s Polling)</span>
+          <span>Live Chat Realtime (SSE + Cloud DB)</span>
         </Badge>
       }
     >
-      <div className="flex-1 flex bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-h-0 h-full">
+      <div className="flex-1 flex bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-h-[480px] lg:min-h-0 h-full">
         {/* SIDEBAR TRÁI: DANH SÁCH HỘI THOẠI */}
-        <div className="w-80 md:w-96 border-r border-slate-200 flex flex-col shrink-0 bg-slate-50/50">
+        <div className={`${selectedSessionId ? "hidden md:flex" : "flex"} w-full md:w-80 lg:w-96 border-r border-slate-200 flex-col shrink-0 bg-slate-50/50`}>
           <div className="p-3.5 border-b border-slate-200 bg-white">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -336,7 +338,7 @@ export default function AdminChat() {
         </div>
 
         {/* KHUNG PHẢI: NỘI DUNG CUỘC TRÒ CHUYỆN */}
-        <div className="flex-1 flex flex-col bg-white min-w-0">
+        <div className={`${selectedSessionId ? "flex" : "hidden md:flex"} flex-1 flex-col bg-white min-w-0`}>
           {!activeConversation ? (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-8 space-y-3 bg-slate-50/40">
               <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shadow-inner">
@@ -350,9 +352,17 @@ export default function AdminChat() {
           ) : (
             <>
               {/* Header hội thoại */}
-              <div className="h-16 px-6 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center justify-center font-bold text-sm">
+              <div className="h-16 px-4 sm:px-6 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
+                <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSessionId("")}
+                    aria-label="Quay lại danh sách hội thoại"
+                    className="md:hidden p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 shrink-0"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                  <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center justify-center font-bold text-sm shrink-0">
                     {activeConversation.customer_name.charAt(0).toUpperCase() || "K"}
                   </div>
                   <div>

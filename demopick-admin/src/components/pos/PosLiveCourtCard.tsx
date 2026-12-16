@@ -138,8 +138,11 @@ export const PosLiveCourtCard: React.FC<PosLiveCourtCardProps> = React.memo(({
   const isEnding = court.status === "ending" || live.isNearEnding;
   const isOvertime = live.isOvertime;
   const isBooked = court.status === "booked";
+  const isMaintenance = court.status === "maintenance";
 
-  const cardBorder = isOvertime
+  const cardBorder = isMaintenance
+    ? "border-rose-300 bg-rose-50/40 opacity-90"
+    : isOvertime
     ? "border-rose-400 bg-rose-50/40 shadow-xs ring-1 ring-rose-300"
     : isEnding
       ? "border-amber-400 bg-amber-50/40 shadow-xs ring-1 ring-amber-300"
@@ -298,6 +301,10 @@ export const PosLiveCourtCard: React.FC<PosLiveCourtCardProps> = React.memo(({
               </div>
             )}
           </div>
+        ) : isMaintenance ? (
+          <div className="text-[10px] text-rose-700 bg-rose-50 px-2 py-1 rounded-md font-semibold">
+            🛠️ Sân đang tạm khóa bảo trì kỹ thuật
+          </div>
         ) : isBooked ? (
           <div className="space-y-1">
             <div className="flex items-center gap-1 text-blue-700 bg-blue-50 px-2 py-1 rounded-md text-[10px] font-medium">
@@ -391,6 +398,10 @@ export const PosLiveCourtCard: React.FC<PosLiveCourtCardProps> = React.memo(({
               </div>
             </div>
           </>
+        ) : isMaintenance ? (
+          <div className="w-full h-7 flex items-center justify-center text-[10px] font-bold text-rose-700 bg-rose-100/80 rounded-lg border border-rose-200">
+            Đang Khóa Bảo Trì
+          </div>
         ) : isBooked ? (
           <Button
             size="sm"

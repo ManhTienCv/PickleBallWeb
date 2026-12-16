@@ -21,9 +21,15 @@ public class MoMoWebhookController {
     }
 
     @PostMapping({"/api/v1/webhooks/payment/momo", "/api/v1/payments/webhook/momo"})
-    public ResponseEntity<Void> handleWebhook(@RequestBody Map<String, Object> payload) {
-        orderService.handleMoMoWebhook(payload);
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<Map<String, Object>> handleWebhook(@RequestBody Map<String, Object> payload) {
+        OrderService.WebhookResult result = orderService.handleMoMoWebhook(payload);
+        if (result == OrderService.WebhookResult.ALREADY_PAID) {
+            return ResponseEntity.noContent().build();
+        }
+        Map<String, Object> body = new HashMap<>();
+        body.put("success", true);
+        body.put("message", "MoMo IPN processed successfully.");
+        return ResponseEntity.ok(body);
     }
 
     @PostMapping({"/api/v1/payments/momo/verify", "/api/v1/payment/momo/verify"})

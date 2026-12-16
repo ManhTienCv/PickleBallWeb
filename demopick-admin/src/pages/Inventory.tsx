@@ -126,37 +126,42 @@ export default function Inventory() {
     }
   });
 
-  // Fetch real products from backend database
-  useEffect(() => {
-    adminService.getProducts().then((apiProducts) => {
+  // Fetch real products from backend database (TiDB Cloud)
+  const reloadProductsFromDb = async () => {
+    try {
+      const apiProducts = await adminService.getProducts();
       if (apiProducts && Array.isArray(apiProducts) && apiProducts.length > 0) {
-        const mapped: InventoryProduct[] = apiProducts.map((p: any) => ({
-          id: p.id,
-          name: p.name,
-          category: p.category?.name || "Vợt Pickleball",
-          brand: p.brand?.name || "DemoPick",
-          price: Number(p.price) || 0,
-          originalPrice: Number(p.base_price || p.price) || 0,
-          stock: p.stock_quantity ?? (p.variants?.[0]?.stock_quantity ?? (p.variants?.[0]?.stock_qty ?? 50)),
-          status: p.in_stock ? "active" : "inactive",
-          image: p.image_url || "/images/pickleball_paddle_joola.jpg",
-          gallery: [p.image_url || "/images/pickleball_paddle_joola.jpg"],
-          highlights: [p.short_description || "Sản phẩm Pickleball chất lượng cao"],
-          specs: [],
-          description: p.description || p.short_description || "",
-          channel: "all",
-        }));
-        if (mapped.length >= 30) {
-          setProducts(mapped);
-          safeSetLocalStorage("demopick_online_products_v3", JSON.stringify(mapped));
-        } else {
-          const mappedIds = new Set(mapped.map((m) => m.id));
-          const merged = [...mapped, ...initialUnifiedProducts.filter((u) => !mappedIds.has(u.id))];
-          setProducts(merged);
-          safeSetLocalStorage("demopick_online_products_v3", JSON.stringify(merged));
-        }
+        const mapped: InventoryProduct[] = apiProducts.map((p: any) => {
+          const totalStock = Array.isArray(p.variants) && p.variants.length > 0
+            ? p.variants.reduce((sum: number, v: any) => sum + Number(v.stock_quantity ?? v.stockQty ?? 0), 0)
+            : Number(p.stock_quantity ?? 0);
+          return {
+            id: p.id,
+            name: p.name,
+            category: p.category?.name || "Vợt Pickleball",
+            brand: p.brand?.name || "DemoPick",
+            price: Number(p.price) || 0,
+            originalPrice: Number(p.base_price || p.price) || 0,
+            stock: totalStock,
+            status: p.in_stock && totalStock > 0 ? "active" : "out_of_stock",
+            image: p.image_url || "/images/pickleball_paddle_joola.jpg",
+            gallery: [p.image_url || "/images/pickleball_paddle_joola.jpg"],
+            highlights: [p.short_description || "Sản phẩm Pickleball chất lượng cao"],
+            specs: [],
+            description: p.description || p.short_description || "",
+            channel: p.item_type === "drink_food" || p.item_type === "rental" ? "pos_only" : "all",
+          };
+        });
+        setProducts(mapped);
+        safeSetLocalStorage("demopick_online_products_v3", JSON.stringify(mapped));
       }
-    });
+    } catch (err) {
+      console.warn("Lỗi nạp kho sản phẩm từ TiDB Cloud:", err);
+    }
+  };
+
+  useEffect(() => {
+    reloadProductsFromDb();
   }, []);
 
   // Categories State
@@ -383,10 +388,15 @@ export default function Inventory() {
     setPreviewModalOpen(true);
   };
 
-  const handleDeleteProduct = (id: number, name: string) => {
-    if (confirm(`Bạn có chắc chắn muốn xóa mặt hàng "${name}" khỏi kho?`)) {
-      setProducts((prev) => prev.filter((p) => p.id !== id));
-      toast.success(`Đã xóa mặt hàng "${name}".`);
+  const handleDeleteProduct = async (id: number, name: string) => {
+    if (confirm(`Bạn có chắc chắn muốn xóa mặt hàng "${name}" khỏi kho cơ sở dữ liệu?`)) {
+      try {
+        await adminService.deleteProduct(id);
+        await reloadProductsFromDb();
+        toast.success(`Đã xóa mặt hàng "${name}" khỏi TiDB Cloud.`);
+      } catch (err: any) {
+        toast.error(err?.message || "Không thể xóa mặt hàng trên máy chủ.");
+      }
     }
   };
 
@@ -401,41 +411,38 @@ export default function Inventory() {
     }
   }, [staffModalOpen, roleBaseProducts, selectedStaffProductId]);
 
-  // Quick Restock Handler (for Admin or Row shortcut)
-  const handleQuickRestockSubmit = (e: React.FormEvent) => {
+  // Quick Restock Handler (for Admin or Row shortcut) — Persisted directly to TiDB Cloud
+  const handleQuickRestockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!restockProduct) return;
     const addQty = Number(restockQty);
     if (addQty <= 0) return;
 
-    setProducts((prev) =>
-      prev.map((p) => {
-        if (p.id === restockProduct.id) {
-          const newStock = p.stock + addQty;
-          return { ...p, stock: newStock, status: newStock > 0 ? "active" : "out_of_stock" };
-        }
-        return p;
-      })
-    );
-
     const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
     const actorName = isAdmin ? "Quản trị viên" : `Lễ tân [${user?.name || "Ca trực"}]`;
-    const newLog: InventoryLog = {
-      id: Date.now(),
-      productName: restockProduct.name,
-      changeQty: addQty,
-      stockAfter: restockProduct.stock + addQty,
-      note: `${actorName} nhập bổ sung +${addQty} đơn vị tại quầy vào lúc ${nowStr}`,
-      time: `${nowStr} - ${new Date().toLocaleDateString("vi-VN")}`,
-    };
-    setLogs([newLog, ...logs]);
+    const noteStr = `${actorName} nhập bổ sung +${addQty} đơn vị tại quầy vào lúc ${nowStr}`;
 
-    toast.success(`Đã cộng thêm +${addQty} vào kho "${restockProduct.name}"!`);
-    setRestockProduct(null);
+    try {
+      await adminService.adjustStock(restockProduct.id, addQty, "in", noteStr);
+      await reloadProductsFromDb();
+      const newLog: InventoryLog = {
+        id: Date.now(),
+        productName: restockProduct.name,
+        changeQty: addQty,
+        stockAfter: restockProduct.stock + addQty,
+        note: noteStr,
+        time: `${nowStr} - ${new Date().toLocaleDateString("vi-VN")}`,
+      };
+      setLogs([newLog, ...logs]);
+      toast.success(`Đã cộng thêm +${addQty} vào kho "${restockProduct.name}" trên TiDB Cloud!`);
+      setRestockProduct(null);
+    } catch (err: any) {
+      toast.error(err?.message || "Không thể cập nhật tồn kho lên máy chủ.");
+    }
   };
 
-  // Staff Restock Existing Item Handler
-  const handleStaffRestockSubmit = (e: React.FormEvent) => {
+  // Staff Restock Existing Item Handler — Persisted directly to TiDB Cloud
+  const handleStaffRestockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const target = roleBaseProducts.find((p) => p.id === Number(selectedStaffProductId));
     if (!target) {
@@ -448,34 +455,31 @@ export default function Inventory() {
       return;
     }
 
-    setProducts((prev) =>
-      prev.map((p) => {
-        if (p.id === target.id) {
-          const newStock = p.stock + addQty;
-          return { ...p, stock: newStock, status: newStock > 0 ? "active" : "out_of_stock" };
-        }
-        return p;
-      })
-    );
-
     const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
     const actorName = `Lễ tân [${user?.name || "Ca trực"}]`;
-    const newLog: InventoryLog = {
-      id: Date.now(),
-      productName: target.name,
-      changeQty: addQty,
-      stockAfter: target.stock + addQty,
-      note: `${actorName} nhập bổ sung +${addQty} đơn vị tại quầy vào lúc ${nowStr}`,
-      time: `${nowStr} - ${new Date().toLocaleDateString("vi-VN")}`,
-    };
-    setLogs([newLog, ...logs]);
+    const noteStr = `${actorName} nhập bổ sung +${addQty} đơn vị tại quầy vào lúc ${nowStr}`;
 
-    toast.success(`Đã cộng thêm +${addQty} vào kho "${target.name}"!`);
-    setStaffModalOpen(false);
+    try {
+      await adminService.adjustStock(target.id, addQty, "in", noteStr);
+      await reloadProductsFromDb();
+      const newLog: InventoryLog = {
+        id: Date.now(),
+        productName: target.name,
+        changeQty: addQty,
+        stockAfter: target.stock + addQty,
+        note: noteStr,
+        time: `${nowStr} - ${new Date().toLocaleDateString("vi-VN")}`,
+      };
+      setLogs([newLog, ...logs]);
+      toast.success(`Đã cộng thêm +${addQty} vào kho "${target.name}" trên TiDB Cloud!`);
+      setStaffModalOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Không thể cập nhật tồn kho lên máy chủ.");
+    }
   };
 
-  // Staff Create New Counter Item Handler
-  const handleStaffCreateItemSubmit = (e: React.FormEvent) => {
+  // Staff Create New Counter Item Handler — Persisted directly to TiDB Cloud
+  const handleStaffCreateItemSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStaffItemName.trim()) {
       toast.error("Vui lòng nhập tên món hàng quầy.");
@@ -483,50 +487,50 @@ export default function Inventory() {
     }
     const priceNum = Number(newStaffItemPrice) || 0;
     const stockNum = Number(newStaffItemStock) || 0;
+    const itemType = newStaffItemCategory === "Đồ uống & Đồ ăn" ? "drink_food" : "rental";
+    const imageUrl =
+      newStaffItemCategory === "Đồ uống & Đồ ăn"
+        ? "/images/pocari_sweat_500ml.jpg"
+        : "/images/pickleball_paddle_balls.jpg";
 
-    const newItem: InventoryProduct = {
-      id: Date.now(),
-      name: newStaffItemName.trim(),
-      category: newStaffItemCategory,
-      brand: newStaffItemBrand.trim() || "Quầy sân",
-      price: priceNum,
-      originalPrice: priceNum,
-      stock: stockNum,
-      status: stockNum > 0 ? "active" : "out_of_stock",
-      image:
-        newStaffItemCategory === "Đồ uống & Đồ ăn"
-          ? "/images/pocari_sweat_500ml.jpg"
-          : "/images/pickleball_paddle_balls.jpg",
-      gallery: [],
-      highlights: ["Mặt hàng phục vụ trực tiếp tại quầy"],
-      specs: [],
-      description: `Mặt hàng ${newStaffItemName.trim()} phục vụ tại quầy dịch vụ sân.`,
-      channel: "pos_only",
-    };
+    try {
+      const created = await adminService.createProduct({
+        name: newStaffItemName.trim(),
+        category_name: newStaffItemCategory,
+        brand_name: newStaffItemBrand.trim() || "Quầy sân",
+        price: priceNum,
+        stock_quantity: stockNum,
+        item_type: itemType,
+        image_url: imageUrl,
+        description: `Mặt hàng ${newStaffItemName.trim()} phục vụ tại quầy dịch vụ sân.`,
+        short_description: `Mặt hàng phục vụ trực tiếp tại quầy`,
+      });
+      await reloadProductsFromDb();
 
-    setProducts((prev) => [newItem, ...prev]);
+      const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+      const actorName = `Lễ tân [${user?.name || "Ca trực"}]`;
+      const newLog: InventoryLog = {
+        id: Date.now(),
+        productName: created.name,
+        changeQty: stockNum,
+        stockAfter: stockNum,
+        note: `${actorName} tạo mới mặt hàng quầy và nhập ban đầu +${stockNum} đơn vị vào lúc ${nowStr}`,
+        time: `${nowStr} - ${new Date().toLocaleDateString("vi-VN")}`,
+      };
+      setLogs([newLog, ...logs]);
 
-    const nowStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-    const actorName = `Lễ tân [${user?.name || "Ca trực"}]`;
-    const newLog: InventoryLog = {
-      id: Date.now(),
-      productName: newItem.name,
-      changeQty: stockNum,
-      stockAfter: stockNum,
-      note: `${actorName} tạo mới mặt hàng quầy và nhập ban đầu +${stockNum} đơn vị vào lúc ${nowStr}`,
-      time: `${nowStr} - ${new Date().toLocaleDateString("vi-VN")}`,
-    };
-    setLogs([newLog, ...logs]);
-
-    toast.success(`Đã thêm mặt hàng "${newItem.name}" với tồn kho ban đầu ${stockNum}!`);
-    setStaffModalOpen(false);
-    setNewStaffItemName("");
-    setNewStaffItemPrice(20000);
-    setNewStaffItemStock(24);
+      toast.success(`Đã lưu mặt hàng mới "${created.name}" (tồn: ${stockNum}) vào cơ sở dữ liệu!`);
+      setStaffModalOpen(false);
+      setNewStaffItemName("");
+      setNewStaffItemPrice(20000);
+      setNewStaffItemStock(24);
+    } catch (err: any) {
+      toast.error(err?.message || "Không thể tạo mới mặt hàng quầy trên máy chủ.");
+    }
   };
 
-  // Form Save Product
-  const handleSaveProductForm = (e: React.FormEvent) => {
+  // Form Save Product — Persisted directly to TiDB Cloud
+  const handleSaveProductForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) {
       toast.error("Vui lòng nhập tên sản phẩm / mặt hàng.");
@@ -539,61 +543,47 @@ export default function Inventory() {
     }
 
     const priceNum = Number(formPrice) || 0;
-    const origPriceNum = Number(formOriginalPrice) || priceNum;
     const stockNum = Number(formStock) || 0;
-    const resolvedChannel = formProductType === "online" ? "all" : "pos_only";
+    const itemType =
+      formCategory === "Đồ uống & Đồ ăn"
+        ? "drink_food"
+        : formCategory === "Thiết bị & Dịch vụ cho thuê"
+          ? "rental"
+          : formProductType === "pos"
+            ? "drink_food"
+            : "product";
+    const resolvedImage =
+      formImage ||
+      (formProductType === "pos"
+        ? (formCategory === "Đồ uống & Đồ ăn" ? "/images/pocari_sweat_500ml.jpg" : "/images/pickleball_balls_yellow.jpg")
+        : "/images/pickleball_paddle_joola.jpg");
 
-    if (editingProduct) {
-      setProducts((prev) =>
-        prev.map((p) => {
-          if (p.id === editingProduct.id) {
-            return {
-              ...p,
-              name: formName,
-              category: formCategory,
-              brand: formBrand,
-              price: priceNum,
-              originalPrice: origPriceNum,
-              stock: stockNum,
-              channel: resolvedChannel,
-              status: stockNum > 0 ? "active" : "out_of_stock",
-              image: formImage || p.image,
-              gallery: formGallery.length > 0 ? formGallery : [formImage],
-              highlights: formProductType === "online" ? formHighlights.filter((h) => h.trim() !== "") : [],
-              specs: formProductType === "online" ? formSpecs.filter((s) => s.label.trim() !== "") : [],
-              description: formDescription,
-            };
-          }
-          return p;
-        })
-      );
-      toast.success(`Đã cập nhật sản phẩm "${formName}" thành công!`);
-    } else {
-      const newProd: InventoryProduct = {
-        id: Date.now(),
-        name: formName,
-        category: formCategory,
-        brand: formBrand,
-        price: priceNum,
-        originalPrice: origPriceNum,
-        stock: stockNum,
-        channel: resolvedChannel,
-        status: stockNum > 0 ? "active" : "out_of_stock",
-        image:
-          formImage ||
-          (formProductType === "pos"
-            ? (formCategory === "Đồ uống & Đồ ăn" ? "/images/pocari_sweat_500ml.jpg" : "/images/pickleball_balls_yellow.jpg")
-            : "/images/pickleball_paddle_joola.jpg"),
-        gallery: formGallery.length > 0 ? formGallery : (formImage ? [formImage] : []),
-        highlights: formProductType === "online" ? formHighlights.filter((h) => h.trim() !== "") : [],
-        specs: formProductType === "online" ? formSpecs.filter((s) => s.label.trim() !== "") : [],
-        description: formDescription,
-      };
-      setProducts([newProd, ...products]);
-      toast.success(`Đã thêm mới mặt hàng "${formName}" vào hệ thống kho!`);
+    const payload = {
+      name: formName.trim(),
+      category_name: formCategory,
+      brand_name: formBrand,
+      price: priceNum,
+      stock_quantity: stockNum,
+      item_type: itemType,
+      image_url: resolvedImage,
+      description: formDescription || formName.trim(),
+      short_description: formHighlights[0] || formDescription || formName.trim(),
+      status: stockNum > 0 ? "active" : "draft",
+    };
+
+    try {
+      if (editingProduct) {
+        await adminService.updateProduct(editingProduct.id, payload);
+        toast.success(`Đã cập nhật sản phẩm "${formName}" lên TiDB Cloud thành công!`);
+      } else {
+        await adminService.createProduct(payload);
+        toast.success(`Đã thêm mới mặt hàng "${formName}" vào cơ sở dữ liệu TiDB Cloud!`);
+      }
+      await reloadProductsFromDb();
+      setEditModalOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Không thể lưu sản phẩm lên cơ sở dữ liệu.");
     }
-
-    setEditModalOpen(false);
   };
 
   // Category Handlers

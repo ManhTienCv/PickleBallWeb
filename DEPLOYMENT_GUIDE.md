@@ -8,13 +8,13 @@
 ## 🗺️ TỔNG QUAN KIẾN TRÚC HỆ THỐNG
 
 ```
-[ Người dùng & Khách hàng ] ───► Vercel (demopick-client.vercel.app)
+[ Người dùng & Khách hàng ] ───► Vercel (https://pickleball-manhtien.vercel.app)
                                               │
-[ Quản trị viên & Nhân viên] ──► Vercel (demopick-admin.vercel.app)
+[ Quản trị viên & Nhân viên] ──► Vercel (https://pickleball-admin-pi.vercel.app)
                                               │ (Gọi REST API qua HTTPS)
                                               ▼
-                               Render (demopick-api.onrender.com)
-                                    [ Docker Java 21 + Spring Boot 3 ]
+                               Render (https://pickleballweb.onrender.com)
+                                    [ Docker Java 21 + Spring Boot 3.3 ]
                                               │
                                               ▼ (MySQL Port 4000 qua TLS)
                                TiDB Cloud Serverless (25GB Free)
@@ -56,7 +56,7 @@
 3. Chọn mục **Build and deploy from a Git repository** ➔ Nhấn **Next**.
 4. Chọn repository: **`PickleBallWeb`** (nếu chưa thấy, nhấn *Configure account* để cấp quyền cho Render thấy repo này).
 5. Điền thông số cấu hình Web Service:
-   - **Name**: `demopick-api` (hoặc tên tuỳ ý của bạn).
+   - **Name**: `pickleballweb` (tương ứng URL `https://pickleballweb.onrender.com`).
    - **Region**: **Singapore** (khuyên dùng, cùng vùng với TiDB Cloud).
    - **Branch**: `main`.
    - **Root Directory**: `PickleBall-SpringBoot`
@@ -68,29 +68,32 @@
 | :--- | :--- | :--- |
 | `APP_NAME` | `DemoPick` | Tên hệ thống |
 | `APP_ENV` | `production` | Môi trường triển khai |
+| `TZ` | `Asia/Ho_Chi_Minh` | Múi giờ chuẩn GMT+7 (đặt sân & cut-off 30 phút) |
 | `PORT` | `8080` | Cổng dịch vụ (Render tự inject) |
 | `DB_HOST` | *(Dán Host từ TiDB Cloud ở Bước 1)* | Ví dụ: `gateway01.ap-southeast-1...` |
 | `DB_PORT` | `4000` | Port TiDB Cloud |
 | `DB_DATABASE` | `demopick` | Tên Database |
 | `DB_USERNAME` | *(Dán User từ TiDB Cloud)* | Tài khoản DB |
-| `DB_PASSWORD` | *(Dán Password từ TiDB Cloud)* | Mật khẩu DB |
+| `DB_PASSWORD` | *(Dán Password từ TiDB Cloud)* | Mật khẩu DB (bắt buộc khai báo biến môi trường) |
 | `JWT_SECRET` | `<your-32-byte-secret-key>` | Chuỗi mã hoá Bearer JWT (tối thiểu 32 ký tự ngẫu nhiên) |
-| `CORS_ALLOWED_ORIGINS` | `https://demopick-client.vercel.app,https://demopick-admin.vercel.app,http://localhost:5173,http://localhost:5174` | Cho phép Vercel gọi API |
+| `CORS_ALLOWED_ORIGINS` | `https://pickleball-manhtien.vercel.app,https://pickleball-admin-pi.vercel.app,http://localhost:5173,http://localhost:5174` | Danh sách Origin được phép gọi API kèm Credentials |
+| `GOOGLE_CLIENT_ID` | `906368230840-urh61jjbk523u2mqjhr1dn1dbkcdc7n7.apps.googleusercontent.com` | Google OAuth 2.0 Web Client ID (đối chiếu token) |
 | `MOMO_PARTNER_CODE` | `MOMOBKUN20180529` | Mã đối tác MoMo Sandbox (Test) |
 | `MOMO_ACCESS_KEY` | `<your-momo-access-key>` | Access key MoMo |
-| `MOMO_SECRET_KEY` | `<your-momo-secret-key>` | Secret key MoMo |
+| `MOMO_SECRET_KEY` | `<your-momo-secret-key>` | Secret key MoMo (dùng xác thực HMAC-SHA256 IPN) |
 | `MOMO_ENDPOINT` | `https://test-payment.momo.vn/v2/gateway/api/create` | Gateway thanh toán MoMo |
-| `MOMO_REDIRECT_URL`| `https://demopick-client.vercel.app/payment/momo/callback` | Điều hướng sau thanh toán |
-| `MOMO_IPN_URL` | `https://demopick-api.onrender.com/api/v1/webhooks/payment/momo` | Webhook IPN xử lý kết quả |
-| `MAIL_HOST` | `smtp.gmail.com` | Máy chủ gửi mail SMTP |
+| `MOMO_REDIRECT_URL`| `https://pickleball-manhtien.vercel.app/payment/momo/callback` | Điều hướng sau thanh toán |
+| `MOMO_IPN_URL` | `https://pickleballweb.onrender.com/api/v1/webhooks/payment/momo` | Webhook IPN xử lý kết quả trên Backend |
+| `BREVO_API_KEY` | `xkeysib-...` | **Khuyên dùng trên Render Free**: Gửi OTP qua HTTPS cổng `443` (vì Render Free chặn cổng SMTP `587`) |
+| `BREVO_SENDER_EMAIL` | `<verified-sender>@gmail.com` | Email người gửi đã xác thực Sender trên Brevo |
+| `BREVO_SENDER_NAME` | `DemoPick Pickleball Club` | Tên người gửi hiển thị trong email OTP |
+| `MAIL_HOST` | `smtp.gmail.com` | Máy chủ gửi mail SMTP (dự phòng khi chạy local/VPS) |
 | `MAIL_PORT` | `587` | Cổng TLS Gmail |
 | `MAIL_USERNAME` | `<your-email>@gmail.com` | Tài khoản Gmail gửi OTP |
 | `MAIL_PASSWORD` | `<your-gmail-16-char-app-password>` | App Password Gmail (16 ký tự bảo mật) |
-| `MAIL_FROM_ADDRESS`| `<your-email>@gmail.com` | Email người gửi hiển thị |
-| `MAIL_FROM_NAME` | `Pickleball` | Tên người gửi |
 | `GHN_API_URL` | `https://online-gateway.ghn.vn/shiip/public-api/v2` | API Giao Hàng Nhanh |
-| `GHN_API_TOKEN` | `<your-ghn-api-token>` | Token GHN Express |
-| `GHN_SHOP_ID` | `<your-ghn-shop-id>` | Shop ID đăng ký GHN |
+| `GHN_API_TOKEN` | `<your-ghn-api-token>` | Token GHN Express (tra cứu tỉnh/quận/phường & cước thật) |
+| `GHN_SHOP_ID` | `6643423` | Shop ID đăng ký GHN |
 | `GHN_SENDER_DISTRICT_ID` | `1485` | Quận gửi hàng |
 | `GHN_SENDER_WARD_CODE` | `1A0607` | Phường gửi hàng |
 
@@ -102,8 +105,8 @@
    - Khi log hiện `Started PickleBallApplication in ... seconds` và trạng thái chuyển sang màu xanh **Live**, Backend Spring Boot đã chạy thành công!
 9. **Copy URL Backend**:
    - Ở phía trên bên trái màn hình Render, copy đường link có dạng:  
-     👉 **`https://demopick-api.onrender.com`**
-   - Mở trình duyệt kiểm tra: `https://demopick-api.onrender.com/api/v1/products` ➔ Nếu thấy danh sách JSON sản phẩm hiện ra nghĩa là Backend + TiDB Cloud đã sẵn sàng 100%!
+     👉 **`https://pickleballweb.onrender.com`**
+   - Mở trình duyệt kiểm tra: `https://pickleballweb.onrender.com/api/v1/products` ➔ Nếu thấy danh sách JSON sản phẩm hiện ra nghĩa là Backend + TiDB Cloud đã sẵn sàng 100%!
 
 ---
 
@@ -113,14 +116,14 @@
 2. Nhấn nút **Add New...** ở góc phải ➔ Chọn **Project**.
 3. Tìm repo **`PickleBallWeb`** ➔ Bấm nút **Import**.
 4. Cấu hình dự án cho trang Khách Hàng:
-   - **Project Name**: `demopick-client`
+   - **Project Name**: `pickleball-manhtien` (hoặc `demopick-client`)
    - **Framework Preset**: `Vite` (Vercel tự nhận diện).
    - **Root Directory**: Nhấn nút **Edit** bên cạnh ➔ Chọn thư mục **`demopick-client`** ➔ Nhấn **Continue**.
-   - Mở mục **Environment Variables** (Biến môi trường) ➔ Thêm biến sau:
-     - **Key**: `VITE_API_BASE_URL`
-     - **Value**: `https://<ten-backend-cua-ban>.onrender.com/api/v1` *(Dán URL Render ở Bước 2 kèm đuôi `/api/v1`)*
+   - Mở mục **Environment Variables** (Biến môi trường) ➔ Thêm các biến sau:
+     - `VITE_API_BASE_URL` = `https://pickleballweb.onrender.com/api/v1`
+     - `VITE_GOOGLE_CLIENT_ID` = `906368230840-urh61jjbk523u2mqjhr1dn1dbkcdc7n7.apps.googleusercontent.com` *(Đảm bảo đã thêm `https://pickleball-manhtien.vercel.app` vào Authorized JavaScript Origins trên Google Cloud Console)*
 5. Bấm **Deploy**.
-6. Chờ khoảng 30 - 45 giây, Vercel sẽ thông báo **Congratulations!** và tạo link chính thức (Ví dụ: `https://demopick-client.vercel.app`).
+6. Chờ khoảng 30 - 45 giây, Vercel sẽ thông báo **Congratulations!** và tạo link chính thức: `https://pickleball-manhtien.vercel.app`.
 
 ---
 
@@ -129,14 +132,14 @@
 1. Quay lại trang chủ Vercel: Nhấn **Add New...** ➔ Chọn **Project**.
 2. Chọn lại repo **`PickleBallWeb`** ➔ Bấm **Import**.
 3. Cấu hình dự án cho trang Quản Trị:
-   - **Project Name**: `demopick-admin`
+   - **Project Name**: `pickleball-admin-pi` (hoặc `demopick-admin`)
    - **Framework Preset**: `Vite`.
    - **Root Directory**: Nhấn **Edit** ➔ Chọn thư mục **`demopick-admin`** ➔ Nhấn **Continue**.
-   - Mở mục **Environment Variables** ➔ Thêm biến sau:
-     - **Key**: `VITE_API_BASE_URL`
-     - **Value**: `https://<ten-backend-cua-ban>.onrender.com/api/v1` *(Giống hệt bước 3)*
+   - Mở mục **Environment Variables** ➔ Thêm các biến sau:
+     - `VITE_API_BASE_URL` = `https://pickleballweb.onrender.com/api/v1`
+     - `VITE_CLIENT_URL` = `https://pickleball-manhtien.vercel.app`
 4. Bấm **Deploy**.
-5. Bạn sẽ nhận được link Admin chính thức (Ví dụ: `https://demopick-admin.vercel.app`).
+5. Bạn sẽ nhận được link Admin chính thức: `https://pickleball-admin-pi.vercel.app`.
 
 ---
 
@@ -144,11 +147,11 @@
 
 Để bảo mật và cho phép 2 website Vercel gọi API vào Backend mà không bị lỗi CORS:
 
-1. Quay lại trang quản lý Web Service trên **Render** (`demopick-api`).
+1. Quay lại trang quản lý Web Service trên **Render** (`pickleballweb`).
 2. Vào mục **Environment** ở menu bên trái.
 3. Kiểm tra biến `CORS_ALLOWED_ORIGINS` đã chứa đầy đủ 2 domain Vercel:
    ```
-   https://demopick-client.vercel.app,https://demopick-admin.vercel.app
+   https://pickleball-manhtien.vercel.app,https://pickleball-admin-pi.vercel.app,http://localhost:5173,http://localhost:5174
    ```
 4. Nhấn **Save Changes**. Render sẽ tự động áp dụng biến mới trong vòng 10 giây.
 
@@ -156,10 +159,10 @@
 
 ## 🎉 HỆ THỐNG ĐÃ HOÀN TẤT 100% ONLINE!
 
-- **Khách hàng**: `https://demopick-client.vercel.app` (Đặt sân, mua vợt bóng, giỏ hàng hỗn hợp, thanh toán MoMo).
-- **Quản trị viên**: `https://demopick-admin.vercel.app` (Sơ đồ sân realtime, POS bán hàng, quản lý đơn hàng).
-- **Backend API**: `https://demopick-api.onrender.com` (Spring Boot 3 + Java 21, RESTful API).
-- **CSDL Clould**: TiDB Cloud MySQL 8.0 Serverless.
+- **Khách hàng**: `https://pickleball-manhtien.vercel.app` (Đặt sân, mua vợt bóng, giỏ hàng hỗn hợp, thanh toán VietQR / MoMo).
+- **Quản trị viên & POS**: `https://pickleball-admin-pi.vercel.app` (Sơ đồ sân realtime, POS bán hàng, check-in QR, báo cáo doanh thu).
+- **Backend API**: `https://pickleballweb.onrender.com` (Spring Boot 3.3 + Java 21, RESTful SOA API).
+- **CSDL Cloud**: TiDB Cloud MySQL 8.0 Serverless.
 
 ---
 
@@ -170,7 +173,7 @@
 - **Cách giữ cho Render luôn thức 24/7 hoàn toàn miễn phí**:
   1. Vào trang miễn phí: **[https://cron-job.org](https://cron-job.org)** hoặc **[https://uptimerobot.com](https://uptimerobot.com)**.
   2. Tạo 1 tác vụ giám sát (Monitor / Cron job) trỏ vào đường link:  
-     `https://demopick-api.onrender.com/api/v1/products`
+     `https://pickleballweb.onrender.com/api/v1/products`
   3. Cài đặt tần suất: **Mỗi 10 - 14 phút gọi 1 lần**.
   4. 👉 Render sẽ luôn nhận diện có truy cập và **không bao giờ ngủ**, phản hồi luôn nhanh tức thì!
 

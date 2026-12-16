@@ -27,7 +27,7 @@ export default function CheckInDialog({ open, onOpenChange }: CheckInDialogProps
       setResultMessage(res.message)
       toast.success(res.message)
     } catch (err: any) {
-      toast.error('Check-in thất bại: Mã không tồn tại hoặc đã hết hạn.')
+      toast.error(err?.message || 'Check-in thất bại: Mã không tồn tại hoặc đã được sử dụng.')
     } finally {
       setIsVerifying(false)
     }

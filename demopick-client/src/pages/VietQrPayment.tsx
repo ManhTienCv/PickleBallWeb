@@ -143,129 +143,40 @@ export default function VietQrPaymentPage() {
 
     setIsConfirming(true)
     try {
-      toast.loading('Đang ghi nhận giao dịch và phát hành vận đơn GHN...', { id: 'vietqr-confirm' })
+      toast.loading('Đang gửi thông báo chuyển khoản tới hệ thống đối soát...', { id: 'vietqr-confirm' })
 
-      // 1. Gọi backend API POST /api/orders/{id}/confirm-payment
-      const confirmedOrder = await orderService.confirmPayment(orderCode)
+      // Gọi backend API POST /api/v1/orders/{code}/notify-transfer (không tự nâng payment_status lên paid khi chưa qua đối soát)
+      await orderService.confirmPayment(orderCode)
 
-      // 2. Đồng bộ trạng thái đơn hàng phía Client & Admin
       try {
-        // Cập nhật client orders
         const savedClient = localStorage.getItem('demopick_orders_client')
         if (savedClient) {
           const clientOrders = JSON.parse(savedClient)
-          const foundSlots: number[] = []
-          const updated = clientOrders.map((o: any) => {
-            if (o.order_code === orderCode || o.code === orderCode) {
-              if (Array.isArray(o.slot_ids)) foundSlots.push(...o.slot_ids)
-              if (Array.isArray(o.items)) {
-                o.items.forEach((it: any) => {
-                  if (it.slot_ids && Array.isArray(it.slot_ids)) foundSlots.push(...it.slot_ids)
-                  if ((it.item_type === 'booking' || it.item_type === 'booking_slot') && it.id) foundSlots.push(it.id)
-                })
-              }
-              return {
-                ...o,
-                payment_status: 'completed',
-                status: 'shipping',
-                tracking_code: confirmedOrder.tracking_code || `GHN-${orderCode.replace(/[^0-9]/g, '')}`,
-              }
-            }
-            return o
-          })
+          const updated = clientOrders.map((o: any) =>
+            o.order_code === orderCode || o.code === orderCode
+              ? { ...o, transfer_notified: true }
+              : o
+          )
           localStorage.setItem('demopick_orders_client', JSON.stringify(updated))
-
-          // Lấy thêm từ confirmedOrder hoặc state nếu có
-          if (Array.isArray(confirmedOrder?.items)) {
-            confirmedOrder.items.forEach((it: any) => {
-              if ((it.itemType === 'booking_slot' || it.item_type === 'booking_slot') && (it.productId || it.product_id)) {
-                foundSlots.push(Number(it.productId || it.product_id))
-              }
-            })
-          }
-          if (Array.isArray(stateData?.slotIds)) {
-            foundSlots.push(...stateData.slotIds)
-          }
-
-          if (foundSlots.length > 0) {
-            const rawBooked = localStorage.getItem('demopick_booked_slots')
-            const currentBooked: string[] = rawBooked ? JSON.parse(rawBooked) : []
-            foundSlots.forEach((sid) => {
-              if (!currentBooked.includes(String(sid))) currentBooked.push(String(sid))
-            })
-            localStorage.setItem('demopick_booked_slots', JSON.stringify(currentBooked))
-          }
         }
-
-        // Cập nhật admin orders
-        const savedAdmin = localStorage.getItem('demopick_orders_admin')
-        if (savedAdmin) {
-          const adminOrders = JSON.parse(savedAdmin)
-          const updatedAdmin = adminOrders.map((o: any) => {
-            if (o.code === orderCode || o.order_code === orderCode) {
-              return {
-                ...o,
-                payment_status: 'completed',
-                status: 'ĐANG_GIAO_HÀNG',
-                paymentMethod: 'VietQR Napas 24/7',
-                trackingCode: confirmedOrder.tracking_code || `GHN-${orderCode.replace(/[^0-9]/g, '')}`,
-              }
-            }
-            return o
-          })
-          localStorage.setItem('demopick_orders_admin', JSON.stringify(updatedAdmin))
-        }
-
-        // Ghi nhận vào payment transactions admin
-        const savedTxs = localStorage.getItem('demopick_payment_transactions')
-        const currentTxs = savedTxs ? JSON.parse(savedTxs) : []
-        const newTx = {
-          id: 'TX-' + Date.now(),
-          orderCode,
-          customerName: order?.customer_name || stateData.customerName || 'Khách hàng DemoPick',
-          amount: totalAmount,
-          bankName: bankSetting.bankName,
-          transferContent: orderCode,
-          status: 'CONFIRMED_AUTO',
-          createdAt: new Date().toLocaleString('vi-VN'),
-        }
-        localStorage.setItem('demopick_payment_transactions', JSON.stringify([newTx, ...currentTxs]))
-
-        // Thêm vào nhật ký đối soát bank statements
-        const savedStatements = localStorage.getItem('demopick_bank_statements')
-        const currentStatements = savedStatements ? JSON.parse(savedStatements) : []
-        const newStatement = {
-          id: 'BS-' + Math.floor(1000 + Math.random() * 9000),
-          time: new Date().toLocaleString('vi-VN'),
-          bankName: bankSetting.bankName,
-          orderCode,
-          amount: totalAmount,
-          transferContent: orderCode,
-          matchStatus: 'MATCHED',
-        }
-        localStorage.setItem('demopick_bank_statements', JSON.stringify([newStatement, ...currentStatements]))
-
         window.dispatchEvent(new Event('storage'))
       } catch (err) {
         console.warn('Lỗi khi đồng bộ local storage:', err)
       }
 
-      // Xóa timer session
       localStorage.removeItem(`vietqr_timer_${orderCode}`)
 
       toast.dismiss('vietqr-confirm')
-      toast.success('Xác nhận chuyển khoản thành công! Hóa đơn điện tử và mã vận đơn GHN đã được tạo.')
+      toast.success('Đã ghi nhận thông báo chuyển khoản! Hệ thống/Lễ tân sẽ đối soát và kích hoạt đơn hàng của bạn.')
 
-      // Chuyển sang trang Order Success với chi tiết đơn
       setTimeout(() => {
         navigate(`/order-success/${orderCode}`, {
           state: {
             orderCode,
             amount: totalAmount,
             paymentMethod: 'vietqr',
-            paymentStatus: 'completed',
-            orderStatus: 'shipping',
-            trackingCode: confirmedOrder.tracking_code || `GHN-${orderCode.replace(/[^0-9]/g, '')}`,
+            paymentStatus: 'unpaid',
+            orderStatus: 'pending',
             customerName: order?.customer_name || stateData.customerName,
             customerPhone: order?.customer_phone || stateData.customerPhone,
             shippingAddress: order?.shipping_address || stateData.shippingAddress,

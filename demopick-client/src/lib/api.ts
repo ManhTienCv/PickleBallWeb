@@ -1,11 +1,51 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
+import { toast } from 'sonner'
 import { useAuthModalStore } from '@/stores/useAuthModalStore'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+const COLD_START_TOAST_ID = 'render-cold-start'
+const COLD_START_DELAY_MS = 4000
+
+let activeColdStartRequests = 0
+let coldStartToastVisible = false
+
+function attachColdStartTracker(config: InternalAxiosRequestConfig) {
+  const anyConfig = config as any
+  if (anyConfig.__coldStartTracked) return
+  anyConfig.__coldStartTracked = true
+  activeColdStartRequests += 1
+
+  anyConfig.__coldStartTimer = setTimeout(() => {
+    if (activeColdStartRequests > 0 && !coldStartToastVisible) {
+      coldStartToastVisible = true
+      toast.loading(
+        'Máy chủ Cloud đang khởi động sau thời gian nghỉ (30–60 giây), vui lòng đợi trong giây lát...',
+        { id: COLD_START_TOAST_ID, duration: 65000 }
+      )
+    }
+  }, COLD_START_DELAY_MS)
+}
+
+function detachColdStartTracker(config?: InternalAxiosRequestConfig) {
+  if (!config) return
+  const anyConfig = config as any
+  if (anyConfig.__coldStartTimer) {
+    clearTimeout(anyConfig.__coldStartTimer)
+    anyConfig.__coldStartTimer = null
+  }
+  if (anyConfig.__coldStartTracked) {
+    anyConfig.__coldStartTracked = false
+    activeColdStartRequests = Math.max(0, activeColdStartRequests - 1)
+    if (activeColdStartRequests === 0 && coldStartToastVisible) {
+      coldStartToastVisible = false
+      toast.dismiss(COLD_START_TOAST_ID)
+    }
+  }
+}
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  timeout: 65000,
   headers: {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
@@ -13,7 +53,7 @@ const api = axios.create({
   withCredentials: true,
 })
 
-// Request interceptor: attach Bearer token and persistent X-Session-Id
+// Request interceptor: attach Bearer token, X-Session-Id, and cold-start tracker
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     const token = localStorage.getItem('demopick_token')
@@ -30,23 +70,48 @@ api.interceptors.request.use(
       config.headers['X-Session-Id'] = sessionId
     }
 
+    const url = config.url || ''
+    if (!url.includes('/chat/stream')) {
+      attachColdStartTracker(config)
+    }
+
     return config
   },
   (error) => Promise.reject(error)
 )
 
-// Response interceptor: handle 401 (open login modal)
+// Response interceptor: dismiss cold-start toast, retry transient GET once, handle 401
 api.interceptors.response.use(
-  (response) => response,
-  (error: AxiosError) => {
-    const url = error.config?.url || ''
+  (response) => {
+    detachColdStartTracker(response.config)
+    return response
+  },
+  async (error: AxiosError) => {
+    const config = error.config as (InternalAxiosRequestConfig & { __retryCount?: number; skipAuthModal?: boolean }) | undefined
+    detachColdStartTracker(config)
+
+    const method = (config?.method || '').toLowerCase()
+    const status = error.response?.status
+    const isTransient =
+      !error.response ||
+      error.code === 'ECONNABORTED' ||
+      error.message?.toLowerCase().includes('timeout') ||
+      (typeof status === 'number' && status >= 502 && status <= 504)
+
+    if (config && method === 'get' && isTransient && (config.__retryCount || 0) < 1) {
+      config.__retryCount = (config.__retryCount || 0) + 1
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return api.request(config)
+    }
+
+    const url = config?.url || ''
     const isExcluded =
       url.includes('/chat') ||
       url.includes('/public') ||
-      Boolean((error.config as any)?.skipAuthModal) ||
-      Boolean(error.config?.headers?.['X-Skip-Auth-Modal'])
+      Boolean(config?.skipAuthModal) ||
+      Boolean(config?.headers?.['X-Skip-Auth-Modal'])
 
-    if (error.response?.status === 401 && !isExcluded) {
+    if (status === 401 && !isExcluded) {
       localStorage.removeItem('demopick_token')
       localStorage.removeItem('demopick_user')
       useAuthModalStore.getState().openLogin()

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: demopick-api
+    name: pickleballweb
     runtime: docker
     dockerfilePath: ./PickleBall-SpringBoot/Dockerfile
     dockerContext: ./PickleBall-SpringBoot
@@ -11,6 +11,8 @@ services:
         value: DemoPick
       - key: APP_ENV
         value: production
+      - key: TZ
+        value: Asia/Ho_Chi_Minh
       - key: PORT
         value: "8080"
       - key: DB_HOST
@@ -26,7 +28,7 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: CORS_ALLOWED_ORIGINS
-        value: https://pickleball-manhtien.vercel.app,https://demopick-client.vercel.app,https://demopick-admin.vercel.app,http://localhost:5173,http://localhost:5174
+        value: https://pickleball-manhtien.vercel.app,https://pickleball-admin-pi.vercel.app,http://localhost:5173,http://localhost:5174
       - key: MOMO_PARTNER_CODE
         value: MOMOBKUN20180529
       - key: MOMO_ACCESS_KEY
@@ -38,11 +40,17 @@ services:
       - key: MOMO_REDIRECT_URL
         value: https://pickleball-manhtien.vercel.app/payment/momo/callback
       - key: MOMO_IPN_URL
-        value: https://demopick-api.onrender.com/api/v1/webhooks/payment/momo
+        value: https://pickleballweb.onrender.com/api/v1/webhooks/payment/momo
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_SENDER_NAME
+        value: DemoPick Pickleball Club
       - key: MAIL_HOST
         value: smtp.gmail.com
       - key: MAIL_PORT

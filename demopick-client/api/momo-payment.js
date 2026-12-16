@@ -1,13 +1,14 @@
 import crypto from 'crypto'
 
 export default async function handler(req, res) {
-  // CORS configuration
+  const reqOrigin = req.headers.origin || 'https://pickleball-manhtien.vercel.app'
   res.setHeader('Access-Control-Allow-Credentials', 'true')
-  res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT')
+  res.setHeader('Access-Control-Allow-Origin', reqOrigin)
+  res.setHeader('Vary', 'Origin')
+  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST')
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
+    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
   )
 
   if (req.method === 'OPTIONS') {
@@ -36,7 +37,7 @@ export default async function handler(req, res) {
     const partnerCode = process.env.MOMO_PARTNER_CODE || 'MOMOBKUN20180529'
     const accessKey = process.env.MOMO_ACCESS_KEY || 'klm05TvNBzhg7h7j'
     const secretKey = process.env.MOMO_SECRET_KEY || 'at67qH6mk8w5Y1nAyMoYKMWACiEi2bsa'
-    const endpoint = 'https://test-payment.momo.vn/v2/gateway/api/create'
+    const endpoint = process.env.MOMO_ENDPOINT || 'https://test-payment.momo.vn/v2/gateway/api/create'
 
     const timestamp = Date.now()
     const fullOrderId = `${orderCode}_${timestamp}`
@@ -46,7 +47,6 @@ export default async function handler(req, res) {
     const extraData = ''
     const requestType = 'payWithMethod'
 
-    // Xác định dynamic client origin từ request
     let clientOrigin = ''
     if (req.headers.origin && typeof req.headers.origin === 'string') {
       clientOrigin = req.headers.origin
@@ -62,16 +62,15 @@ export default async function handler(req, res) {
       clientOrigin = `${proto}://${host}`
     }
 
-    // Luôn thay thế domain cũ nếu còn sót lại
     if (clientOrigin.includes('demopick-client.vercel.app')) {
       clientOrigin = clientOrigin.replace('demopick-client.vercel.app', 'pickleball-manhtien.vercel.app')
     }
 
     const defaultRedirect = `${clientOrigin}/payment/momo/callback`
-
-    let redirectUrl = (clientRedirect && typeof clientRedirect === 'string' && clientRedirect.trim() !== '')
-      ? clientRedirect.trim()
-      : defaultRedirect
+    let redirectUrl =
+      clientRedirect && typeof clientRedirect === 'string' && clientRedirect.trim() !== ''
+        ? clientRedirect.trim()
+        : defaultRedirect
 
     if (redirectUrl.startsWith('/')) {
       redirectUrl = `${clientOrigin}${redirectUrl}`
@@ -80,7 +79,9 @@ export default async function handler(req, res) {
       redirectUrl = redirectUrl.replace('demopick-client.vercel.app', 'pickleball-manhtien.vercel.app')
     }
 
-    const ipnUrl = defaultRedirect
+    // Backend Webhook IPN URL (NEVER point ipnUrl to Frontend SPA callback!)
+    const ipnUrl =
+      process.env.MOMO_IPN_URL || 'https://pickleballweb.onrender.com/api/v1/webhooks/payment/momo'
 
     const rawSignature =
       `accessKey=${accessKey}` +
@@ -118,10 +119,34 @@ export default async function handler(req, res) {
       body: JSON.stringify(payload),
     })
 
-    const data = await response.json()
+    const rawText = await response.text()
+    let data = null
+    try {
+      data = JSON.parse(rawText)
+    } catch {
+      return res.status(502).json({
+        error: 'MOMO_GATEWAY_UNAVAILABLE',
+        message: 'Cổng MoMo Sandbox đang tạm chặn kết nối từ máy chủ Cloud. Vui lòng chuyển sang Quét Mã VietQR.',
+      })
+    }
+
+    if (!response.ok || !data?.payUrl) {
+      return res.status(502).json({
+        error: 'MOMO_GATEWAY_UNAVAILABLE',
+        message:
+          data?.message ||
+          'Cổng MoMo Sandbox hiện không phản hồi URL thanh toán. Vui lòng chuyển sang Quét Mã VietQR.',
+        details: data,
+      })
+    }
+
     return res.status(200).json(data)
   } catch (err) {
     console.error('MoMo Vercel serverless error:', err)
-    return res.status(500).json({ error: 'Failed to create MoMo payment', details: err.message })
+    return res.status(502).json({
+      error: 'MOMO_GATEWAY_UNAVAILABLE',
+      message: 'Không thể kết nối tới cổng MoMo Sandbox. Vui lòng chuyển sang Quét Mã VietQR.',
+      details: err.message,
+    })
   }
 }

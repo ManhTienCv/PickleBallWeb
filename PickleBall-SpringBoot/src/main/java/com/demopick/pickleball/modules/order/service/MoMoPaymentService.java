@@ -1,10 +1,12 @@
 package com.demopick.pickleball.modules.order.service;
 
+import com.demopick.pickleball.common.exception.ApiException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
@@ -15,6 +17,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -30,7 +33,7 @@ public class MoMoPaymentService {
     @Value("${momo.access-key:klm05TvNBzhg7h7j}")
     private String accessKey;
 
-    @Value("${momo.secret-key:at67qH6mk8w5Y1nAyMoYKMWACiEi2bsa}")
+    @Value("${momo.secret-key:}")
     private String secretKey;
 
     @Value("${momo.endpoint:https://test-payment.momo.vn/v2/gateway/api/create}")
@@ -39,7 +42,7 @@ public class MoMoPaymentService {
     @Value("${momo.redirect-url:https://pickleball-manhtien.vercel.app/payment/momo/callback}")
     private String defaultRedirectUrl;
 
-    @Value("${momo.ipn-url:https://pickleball-spring-boot.onrender.com/api/v1/webhooks/payment/momo}")
+    @Value("${momo.ipn-url:https://pickleballweb.onrender.com/api/v1/webhooks/payment/momo}")
     private String ipnUrl;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -47,104 +50,147 @@ public class MoMoPaymentService {
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
+    private String getEffectiveSecretKey() {
+        if (secretKey != null && !secretKey.isBlank()) {
+            return secretKey.trim();
+        }
+        return "at67qH6mk8w5Y1nAyMoYKMWACiEi2bsa";
+    }
+
+    private String getEffectiveAccessKey() {
+        if (accessKey != null && !accessKey.isBlank()) {
+            return accessKey.trim();
+        }
+        return "klm05TvNBzhg7h7j";
+    }
+
     /**
-     * Tạo đường link thanh toán Cổng MoMo Sandbox chính thức (https://test-payment.momo.vn)
+     * Tạo đường link thanh toán Cổng MoMo Sandbox chính thức (https://test-payment.momo.vn).
+     * Không tự động trả URL resultCode=0 giả khi cổng lỗi để bảo toàn tính toàn vẹn thanh toán.
      */
     public String createPaymentUrl(String orderCode, BigDecimal amount, String clientRedirectUrl) {
+        long amountLong = amount != null ? amount.longValue() : 50000L;
+        if (amountLong <= 0) amountLong = 1000L;
+
+        long timestamp = System.currentTimeMillis();
+        String fullOrderId = orderCode + "_" + timestamp;
+        String requestId = "REQ_" + timestamp;
+        String orderInfo = "Thanh toan don hang #" + orderCode;
+        String extraData = "";
+        String requestType = "payWithMethod";
+
+        String redirectUrl = (clientRedirectUrl != null && !clientRedirectUrl.isBlank())
+                ? clientRedirectUrl
+                : defaultRedirectUrl;
+
+        if (redirectUrl != null && redirectUrl.contains("demopick-client.vercel.app")) {
+            redirectUrl = redirectUrl.replace("demopick-client.vercel.app", "pickleball-manhtien.vercel.app");
+        }
+
+        String effAccess = getEffectiveAccessKey();
+        String effSecret = getEffectiveSecretKey();
+
+        String rawSignature = "accessKey=" + effAccess
+                + "&amount=" + amountLong
+                + "&extraData=" + extraData
+                + "&ipnUrl=" + ipnUrl
+                + "&orderId=" + fullOrderId
+                + "&orderInfo=" + orderInfo
+                + "&partnerCode=" + partnerCode
+                + "&redirectUrl=" + redirectUrl
+                + "&requestId=" + requestId
+                + "&requestType=" + requestType;
+
+        String signature = hmacSha256(rawSignature, effSecret);
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("partnerCode", partnerCode);
+        payload.put("partnerName", "DemoPick Sports");
+        payload.put("storeId", "DemoPickStore");
+        payload.put("requestId", requestId);
+        payload.put("amount", amountLong);
+        payload.put("orderId", fullOrderId);
+        payload.put("orderInfo", orderInfo);
+        payload.put("redirectUrl", redirectUrl);
+        payload.put("ipnUrl", ipnUrl);
+        payload.put("lang", "vi");
+        payload.put("extraData", extraData);
+        payload.put("requestType", requestType);
+        payload.put("signature", signature);
+
         try {
-            long amountLong = amount != null ? amount.longValue() : 50000L;
-            if (amountLong <= 0) amountLong = 50000L;
-
-            long timestamp = System.currentTimeMillis();
-            String fullOrderId = orderCode + "_" + timestamp;
-            String requestId = "REQ_" + timestamp;
-            String orderInfo = "Thanh toan don hang #" + orderCode;
-            String extraData = "";
-            String requestType = "payWithMethod";
-
-            String redirectUrl = (clientRedirectUrl != null && !clientRedirectUrl.isBlank())
-                    ? clientRedirectUrl
-                    : defaultRedirectUrl;
-
-            if (redirectUrl != null && redirectUrl.contains("demopick-client.vercel.app")) {
-                redirectUrl = redirectUrl.replace("demopick-client.vercel.app", "pickleball-manhtien.vercel.app");
-            }
-
-            // Đảm bảo secretKey hợp lệ nếu config rỗng
-            String effectiveSecretKey = (secretKey != null && !secretKey.isBlank())
-                    ? secretKey
-                    : "at67qH6mk8w5Y1nAyMoYKMWACiEi2bsa";
-
-            // Xây dựng chuỗi ký số theo tài liệu chính thức của MoMo:
-            // accessKey=$accessKey&amount=$amount&extraData=$extraData&ipnUrl=$ipnUrl&orderId=$orderId&orderInfo=$orderInfo&partnerCode=$partnerCode&redirectUrl=$redirectUrl&requestId=$requestId&requestType=$requestType
-            String rawSignature = "accessKey=" + accessKey
-                    + "&amount=" + amountLong
-                    + "&extraData=" + extraData
-                    + "&ipnUrl=" + ipnUrl
-                    + "&orderId=" + fullOrderId
-                    + "&orderInfo=" + orderInfo
-                    + "&partnerCode=" + partnerCode
-                    + "&redirectUrl=" + redirectUrl
-                    + "&requestId=" + requestId
-                    + "&requestType=" + requestType;
-
-            String signature = hmacSha256(rawSignature, effectiveSecretKey);
-
-            Map<String, Object> payload = new HashMap<>();
-            payload.put("partnerCode", partnerCode);
-            payload.put("partnerName", "DemoPick Sports");
-            payload.put("storeId", "DemoPickStore");
-            payload.put("requestId", requestId);
-            payload.put("amount", amountLong);
-            payload.put("orderId", fullOrderId);
-            payload.put("orderInfo", orderInfo);
-            payload.put("redirectUrl", redirectUrl);
-            payload.put("ipnUrl", ipnUrl);
-            payload.put("lang", "vi");
-            payload.put("extraData", extraData);
-            payload.put("requestType", requestType);
-            payload.put("signature", signature);
-
             String requestBody = objectMapper.writeValueAsString(payload);
-            log.info("Sending MoMo payment request to {}: {}", endpoint, requestBody);
-
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
-                    .timeout(Duration.ofSeconds(15))
+                    .timeout(Duration.ofSeconds(12))
                     .build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            log.info("MoMo response status {}: {}", response.statusCode(), response.body());
+            log.info("MoMo createPaymentUrl HTTP status {}: {}", response.statusCode(),
+                    response.body() != null && response.body().length() > 200 ? response.body().substring(0, 200) : response.body());
 
-            if (response.statusCode() == 200) {
+            if (response.statusCode() == 200 && response.body() != null && response.body().trim().startsWith("{")) {
                 JsonNode root = objectMapper.readTree(response.body());
                 int resultCode = root.path("resultCode").asInt(-1);
                 if (resultCode == 0 && root.hasNonNull("payUrl")) {
-                    String payUrl = root.path("payUrl").asText();
-                    log.info("Successfully created MoMo hosted payUrl: {}", payUrl);
-                    return payUrl;
-                } else {
-                    String message = root.path("message").asText("Unknown error");
-                    log.warn("MoMo API returned non-zero resultCode: {} - {}", resultCode, message);
+                    return root.path("payUrl").asText();
                 }
+                String momoMsg = root.path("message").asText("Cổng MoMo từ chối khởi tạo giao dịch.");
+                throw new ApiException("Cổng MoMo Sandbox báo lỗi (" + resultCode + "): " + momoMsg + " Vui lòng chọn thanh toán chuyển khoản VietQR.", HttpStatus.BAD_GATEWAY);
             }
+        } catch (ApiException ae) {
+            throw ae;
         } catch (Exception ex) {
-            log.error("Failed to call MoMo official API: {}", ex.getMessage(), ex);
+            log.error("Failed to call MoMo Sandbox API: {}", ex.getMessage());
         }
 
-        // Fallback sang URL callback giả lập nếu mạng bên ngoài bị lỗi
-        String fallbackUrl = (clientRedirectUrl != null && !clientRedirectUrl.isBlank())
-                ? clientRedirectUrl
-                : defaultRedirectUrl;
-        if (fallbackUrl != null && fallbackUrl.contains("demopick-client.vercel.app")) {
-            fallbackUrl = fallbackUrl.replace("demopick-client.vercel.app", "pickleball-manhtien.vercel.app");
-        }
-        return fallbackUrl + "?orderId=" + orderCode + "&amount=" + amount + "&resultCode=0&message=Successful";
+        throw new ApiException(
+                "Cổng MoMo Sandbox hiện đang tạm chặn kết nối từ máy chủ Cloud nước ngoài hoặc bảo trì. Vui lòng chuyển sang phương thức Quét Mã VietQR hoặc COD.",
+                HttpStatus.BAD_GATEWAY
+        );
     }
 
-    private String hmacSha256(String data, String key) {
+    /**
+     * Xác thực chữ ký số HMAC-SHA256 chuẩn MoMo Payment v2 IPN / Callback.
+     */
+    public boolean verifyWebhookSignature(Map<String, Object> payload) {
+        if (payload == null) return false;
+        String providedSig = strVal(payload.get("signature"));
+        if (providedSig.isBlank()) {
+            return false;
+        }
+
+        String effAccess = getEffectiveAccessKey();
+        String effSecret = getEffectiveSecretKey();
+
+        String rawSignature = "accessKey=" + effAccess
+                + "&amount=" + strVal(payload.get("amount"))
+                + "&extraData=" + strVal(payload.get("extraData"))
+                + "&message=" + strVal(payload.get("message"))
+                + "&orderId=" + strVal(payload.get("orderId"))
+                + "&orderInfo=" + strVal(payload.get("orderInfo"))
+                + "&orderType=" + strVal(payload.get("orderType"))
+                + "&partnerCode=" + strVal(payload.get("partnerCode"))
+                + "&payType=" + strVal(payload.get("payType"))
+                + "&requestId=" + strVal(payload.get("requestId"))
+                + "&responseTime=" + strVal(payload.get("responseTime"))
+                + "&resultCode=" + strVal(payload.get("resultCode"))
+                + "&transId=" + strVal(payload.get("transId"));
+
+        String expectedSig = hmacSha256(rawSignature, effSecret);
+        return MessageDigest.isEqual(
+                expectedSig.toLowerCase().getBytes(StandardCharsets.UTF_8),
+                providedSig.trim().toLowerCase().getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    private String strVal(Object val) {
+        return val == null ? "" : String.valueOf(val);
+    }
+
+    public String hmacSha256(String data, String key) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             SecretKeySpec secretKeySpec = new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256");

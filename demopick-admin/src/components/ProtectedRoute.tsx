@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { LayoutGroup } from 'framer-motion'
 
-const staffAllowedPaths = ['/pos', '/court-map', '/orders', '/inventory']
+const staffAllowedPaths = ['/pos', '/court-map', '/orders', '/inventory', '/chat', '/reviews']
 
 export default function ProtectedRoute() {
   const { isAuthenticated, isLoading, user } = useAuth()

@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
@@ -37,6 +38,24 @@ public class Court {
 
     @Column(name = "image_url", length = 500)
     private String imageUrl;
+
+    @Column(name = "live_session_customer", length = 120, nullable = true)
+    private String liveSessionCustomer;
+
+    @Column(name = "live_session_phone", length = 30, nullable = true)
+    private String liveSessionPhone;
+
+    @Column(name = "live_session_started_at", nullable = true)
+    private LocalDateTime liveSessionStartedAt;
+
+    @Column(name = "live_session_duration", nullable = true)
+    private Integer liveSessionDuration;
+
+    @Column(name = "live_hourly_rate", precision = 15, scale = 2, nullable = true)
+    private BigDecimal liveHourlyRate;
+
+    @Column(name = "live_tab_json", columnDefinition = "TEXT", nullable = true)
+    private String liveTabJson;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
@@ -86,4 +105,22 @@ public class Court {
 
     public LocalDateTime getDeletedAt() { return deletedAt; }
     public void setDeletedAt(LocalDateTime deletedAt) { this.deletedAt = deletedAt; }
+
+    public String getLiveSessionCustomer() { return liveSessionCustomer; }
+    public void setLiveSessionCustomer(String liveSessionCustomer) { this.liveSessionCustomer = liveSessionCustomer; }
+
+    public String getLiveSessionPhone() { return liveSessionPhone; }
+    public void setLiveSessionPhone(String liveSessionPhone) { this.liveSessionPhone = liveSessionPhone; }
+
+    public LocalDateTime getLiveSessionStartedAt() { return liveSessionStartedAt; }
+    public void setLiveSessionStartedAt(LocalDateTime liveSessionStartedAt) { this.liveSessionStartedAt = liveSessionStartedAt; }
+
+    public Integer getLiveSessionDuration() { return liveSessionDuration; }
+    public void setLiveSessionDuration(Integer liveSessionDuration) { this.liveSessionDuration = liveSessionDuration; }
+
+    public BigDecimal getLiveHourlyRate() { return liveHourlyRate; }
+    public void setLiveHourlyRate(BigDecimal liveHourlyRate) { this.liveHourlyRate = liveHourlyRate; }
+
+    public String getLiveTabJson() { return liveTabJson; }
+    public void setLiveTabJson(String liveTabJson) { this.liveTabJson = liveTabJson; }
 }

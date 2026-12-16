@@ -5,6 +5,7 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 @Entity
 @Table(name = "holds")
@@ -40,7 +41,7 @@ public class Hold {
     public Hold() {}
 
     public boolean isExpired() {
-        return expiresAt != null && expiresAt.isBefore(LocalDateTime.now());
+        return expiresAt != null && expiresAt.isBefore(LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")));
     }
 
     public Long getId() { return id; }

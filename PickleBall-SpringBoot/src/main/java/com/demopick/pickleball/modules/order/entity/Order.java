@@ -74,6 +74,9 @@ public class Order {
     @Column(name = "tracking_code", length = 50)
     private String trackingCode;
 
+    @Column(name = "checked_in_at", nullable = true)
+    private LocalDateTime checkedInAt;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
     private List<OrderItem> items = new ArrayList<>();
 
@@ -194,4 +197,10 @@ public class Order {
 
     public LocalDateTime getDeletedAt() { return deletedAt; }
     public void setDeletedAt(LocalDateTime deletedAt) { this.deletedAt = deletedAt; }
+
+    public LocalDateTime getCheckedInAt() { return checkedInAt; }
+    public void setCheckedInAt(LocalDateTime checkedInAt) { this.checkedInAt = checkedInAt; }
+
+    @JsonProperty("checked_in_at")
+    public String getCheckedInAtSnake() { return checkedInAt != null ? checkedInAt.toString() : null; }
 }

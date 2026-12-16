@@ -1,11 +1,14 @@
 package com.demopick.pickleball.modules.shop.controller;
 
 import com.demopick.pickleball.common.dto.ApiResponse;
+import com.demopick.pickleball.common.util.VoucherValidator;
 import com.demopick.pickleball.modules.shop.entity.Voucher;
 import com.demopick.pickleball.modules.shop.repository.VoucherRepository;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.*;
 
 @RestController
@@ -20,9 +23,19 @@ public class VoucherController {
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<Voucher>>> getPublicVouchers() {
+        LocalDate today = LocalDate.now(VoucherValidator.VN_ZONE);
         List<Voucher> active = voucherRepository.findAllByOrderByCreatedAtDesc()
                 .stream()
                 .filter(v -> Boolean.TRUE.equals(v.getIsActive()))
+                .filter(v -> {
+                    LocalDate end = VoucherValidator.parseFlexibleDate(v.getEndDate());
+                    return end == null || !today.isAfter(end);
+                })
+                .filter(v -> {
+                    if (v.getUsageLimit() == null || v.getUsageLimit() <= 0) return true;
+                    int used = v.getUsedCount() != null ? v.getUsedCount() : 0;
+                    return used < v.getUsageLimit();
+                })
                 .toList();
         return ResponseEntity.ok(ApiResponse.success(active, "Lấy danh sách mã ưu đãi khả dụng thành công."));
     }
@@ -39,29 +52,11 @@ public class VoucherController {
             return ResponseEntity.badRequest().body(ApiResponse.error("Vui lòng nhập mã ưu đãi.", null));
         }
 
-        Optional<Voucher> opt = voucherRepository.findByCode(code);
-        if (opt.isEmpty() || !Boolean.TRUE.equals(opt.get().getIsActive())) {
-            return ResponseEntity.badRequest().body(ApiResponse.error("Mã ưu đãi không tồn tại hoặc đã hết hiệu lực.", null));
-        }
+        Voucher voucher = voucherRepository.findByCode(code).orElse(null);
+        BigDecimal subtotal = BigDecimal.valueOf(Math.max(0.0, orderAmount));
+        BigDecimal discountBd = VoucherValidator.validateAndCalculateDiscount(voucher, subtotal);
 
-        Voucher voucher = opt.get();
-        if (voucher.getMinOrderAmount() != null && orderAmount < voucher.getMinOrderAmount()) {
-            String formattedMin = String.format("%,.0f", voucher.getMinOrderAmount());
-            return ResponseEntity.badRequest().body(ApiResponse.error(
-                    "Đơn hàng chưa đạt giá trị tối thiểu " + formattedMin + "đ để áp dụng mã này.", null));
-        }
-
-        double discountAmount = 0.0;
-        if ("percentage".equalsIgnoreCase(voucher.getDiscountType())) {
-            discountAmount = (orderAmount * voucher.getDiscountValue()) / 100.0;
-            if (voucher.getMaxDiscount() != null && voucher.getMaxDiscount() > 0) {
-                discountAmount = Math.min(discountAmount, voucher.getMaxDiscount());
-            }
-        } else {
-            discountAmount = voucher.getDiscountValue() != null ? voucher.getDiscountValue() : 0.0;
-        }
-
-        discountAmount = Math.min(discountAmount, orderAmount);
+        double discountAmount = discountBd.doubleValue();
         double finalAmount = Math.max(0.0, orderAmount - discountAmount);
 
         Map<String, Object> result = new HashMap<>();

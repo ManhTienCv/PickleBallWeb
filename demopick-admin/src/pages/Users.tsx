@@ -355,7 +355,7 @@ export default function UsersPage() {
 • Email đăng nhập: ${staff.email}
 • Mật khẩu mặc định: 123456
 • Ca trực đảm nhận: ${staff.shift}
-• Trang đăng nhập: http://localhost:5174/login`;
+• Trang đăng nhập: ${window.location.origin}/login`;
 
     navigator.clipboard.writeText(infoText);
     toast.success(`Đã sao chép thông tin tài khoản của nhân viên "${staff.name}" vào Clipboard!`);
