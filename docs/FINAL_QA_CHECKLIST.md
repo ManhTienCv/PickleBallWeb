@@ -258,3 +258,29 @@ ALTER TABLE reviews MODIFY COLUMN images LONGTEXT NULL;
 ALTER TABLE users MODIFY COLUMN avatar_url TEXT NULL;
 ```
 
+---
+
+## PHẦN 5. KẾT QUẢ NGHIỆM THU SAU DEPLOY (POST-DEPLOY VERIFICATION — ĐỢT 1: `2026-12-16 16:43 GMT+7`)
+
+> **Kết luận chính (BLOCKER — CHƯA LÊN SÓNG BẢN MỚI):**
+> Toàn bộ 27 bản sửa lỗi đã được đóng gói trong commit cục bộ `cd00044` (`main...origin/main [ahead 1]`), **chưa được `git push origin main` lên GitHub**, nên cả **Vercel Client**, **Vercel Admin** và **Render Backend** hiện **vẫn đang phục vụ nguyên bản build cũ (`dc56926`)**!
+> *(Toàn bộ kiểm định bên dưới chạy 100% Read-Only; mọi script tạm đã được xóa; không chỉnh sửa mã nguồn.)*
+
+### 5.1. Bảng Tổng kết PASS / FAIL Từng Hạng mục Live
+
+| Hạng mục kiểm chứng Live | Kết quả | HTTP Status & Bằng chứng Thực tế trên Production | Nguyên nhân |
+| :--- | :---: | :--- | :--- |
+| **1.1. Bundle JS Live Client (`pickleball-manhtien.vercel.app`)** | **FAIL (Chưa cập nhật)** | `GET /` `HTTP 200` (`977ms`) → `/assets/index-Dz0p_aTo.js` (`1,420,150 bytes`) — **trùng 100% hash cũ** (`0` chuỗi `localhost`, gọi `pickleballweb.onrender.com/api/v1`). | Commit `cd00044` chưa `git push` lên GitHub để kích hoạt Vercel build mới. |
+| **1.2. Bundle JS Live Admin (`pickleball-admin-pi.vercel.app`)** | **FAIL (Chưa cập nhật)** | `GET /` `HTTP 200` (`147ms`) → `/assets/index-DXTlMIoQ.js` (`1,607,449 bytes`) — **trùng 100% hash cũ**, vẫn còn chuỗi hardcode `localhost:5174`. | Commit `cd00044` chưa `git push` lên GitHub để kích hoạt Vercel build mới. |
+| **1.3. Đánh thức & Phản hồi Backend (`pickleballweb.onrender.com`)** | **PASS** | `GET /api/v1/courts` lần 1: `HTTP 200` (`248ms`, container đang ấm); lần 2: `HTTP 200` (`345ms`). | Render container hoạt động ổn định. |
+| **2. Chạy `test_qa_suite.py --read-only`** | **FAIL (`11 PASS / 10 SKIP / 4 FAIL`)** | `PASSED`: `TC-BOOK-01/02`, `TC-SHOP-01/03/04`, `TC-ORD-03`, `TC-POS-02`, `TC-SEC-01/02B/03/04`.<br>`FAILED (4)`: `TC-ORD-01` (Q1 Wards vẫn trả phường Cầu Giấy & `POST /shipping/fee` → `404`), `TC-ORD-06` (`204` thay vì `400`), `TC-POS-03` (`400` thay vì `404`), `TC-SEC-02A` (thiếu token `customer`). | Backend Render đang chạy commit cũ `dc56926` *(lưu ý thêm: `test_qa_suite.py` gọi `/shipping/fee` thay vì `/shipping/calculate-fee` của `ShippingController.java:280`)*. |
+| **3.1. `P0-01` Login 3 tài khoản mẫu** | **FAIL (`customer`)** | `admin@demopick.vn`: `HTTP 200` (`3,355ms`); `staff@demopick.vn`: `HTTP 200` (`903ms`); **`customer@demopick.vn / customer123`: `HTTP 401`** (`1,722ms`). | Render chưa chạy `DataInitializer` mới của `cd00044`. |
+| **3.2. `P0-03` Lịch `TimeSlot` hôm nay + 7 ngày (`16/12` – `23/12/2026`)** | **PASS (hiện tại)** | Cả 8 ngày `2026-12-16` → `2026-12-23` đều trả `HTTP 200`, `8` sân, **`136` slot/ngày** (`285ms – 3,500ms`). | Container Render khởi động lại hôm nay đã bù lịch; vẫn cần push `cd00044` để có `@Scheduled` + on-demand tự bù lâu dài. |
+| **3.3. `P0-07` Chặn Google OAuth Takeover** | **FAIL (Chưa vá trên Live)** | `POST /api/v1/auth/google` với `{"email":"admin@demopick.vn"}` (không có token) vẫn trả **`HTTP 200` + phát JWT `role: "admin"`** (`209ms`). | Render vẫn đang chạy `AuthService` cũ trước `cd00044`. |
+| **3.4. `P0-08` Chặn chữ ký MoMo HMAC giả `0000...`** | **FAIL (Chưa vá trên Live)** | `POST /api/v1/webhooks/payment/momo` với chữ ký `0000...` vẫn trả **`HTTP 204 No Content`** (`1,605ms`, kỳ vọng `HTTP 400`). | Render vẫn đang chạy `MoMoWebhookController` / `OrderService` cũ trước `cd00044`. |
+| **3.5. `P1-05` RBAC 3 cấp, SSE `/chat/stream` & `/orders/{code}`** | **FAIL (Một phần)** | `STAFF GET /admin/courts/live-status`: `200`; `STAFF GET /admin/reports/revenue` & `/admin/users`: `403` (PASS).<br>**NHƯNG:** `STAFF PUT /admin/settings/vietqr` (payload giữ nguyên hiện trạng): **`HTTP 200`** (kỳ vọng `403`); `ANON GET /orders/ORD-NONEXISTENT-999`: **`HTTP 404`** (kỳ vọng `401`); `ANON GET /chat/stream`: `HTTP 500` (`HttpMediaTypeNotAcceptableException` do `Accept: application/json`); `CUSTOMER` chưa kiểm tra được do `P0-01` `401`. | Render vẫn đang chạy `SecurityConfig` & `OrderController` cũ trước `cd00044`. |
+| **3.6. `P1-04` Voucher còn hạn `2027-12-31`** | **FAIL (Hạn cũ)** | `GET /api/v1/vouchers` trả `3` mã (`PICKLEBALL10`, `FREESHIP`, `WELCOME2026`), áp mã `HTTP 200` (`-50,000đ`), nhưng **`endDate` vẫn là `2026-12-31`** (chưa gia hạn sang `2027-12-31`). | Render chưa chạy `DataInitializer` mới của `cd00044`. |
+| **3.7. `P1-07` GHN `district_id=1442` (Quận 1 TP.HCM)** | **FAIL (Mock cũ)** | `GET /api/v1/shipping/wards?district_id=1442` (`HTTP 200`, `1,203ms`) vẫn trả 5 phường Hà Nội: `['Phường Dịch Vọng', 'Phường Dịch Vọng Hậu', 'Phường Quan Hoa', 'Phường Yên Hòa', 'Phường Trung Hòa']`. | Render vẫn đang chạy `ShippingController` cũ trước `cd00044`. |
+| **3.8. `P1-14` Mobile UI `390×844` (Client & Admin trên Trình duyệt Live)** | **FAIL (Bản build cũ)** | • **Client:** `0` lỗi Console/ảnh vỡ, nhưng **không có Mobile Hamburger Menu**, cột tên sân `/booking` vẫn `210px` (`53.8%` màn hình).<br>• **Admin:** `0` lỗi Console, nhưng `<aside>` Sidebar vẫn cố định **`230.4px`** bên trái, ép `<main>` còn **`160px`**, `/pos` bị khóa cuộn dọc ở `844px` không cuộn được xuống Giỏ hàng/Hóa đơn và chỉ hiện `1` nút Header. | Vercel Client & Admin vẫn đang serve bundle cũ (`index-Dz0p_aTo.js` & `index-DXTlMIoQ.js`) trước `cd00044`. |
+
+

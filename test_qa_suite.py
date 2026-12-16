@@ -189,7 +189,7 @@ TEST_METADATA = [
     {"id": "TC-SHOP-02", "module": "Shop Catalog", "endpoint": "POST /api/v1/orders", "desc": "Trừ tồn kho chính xác theo từng ProductVariant & hoàn kho khi hủy"},
     {"id": "TC-SHOP-03", "module": "Shop Catalog", "endpoint": "GET /api/v1/products/{id}/reviews", "desc": "Truy vấn danh sách Đánh giá sản phẩm từ TiDB/MySQL"},
     {"id": "TC-SHOP-04", "module": "Shop Catalog", "endpoint": "POST /api/v1/vouchers/apply", "desc": "Chặn Voucher không hợp lệ / hết hạn / hết lượt sử dụng"},
-    {"id": "TC-ORD-01", "module": "Order Saga", "endpoint": "POST /api/v1/orders & /shipping/fee", "desc": "Giỏ hàng hỗn hợp, cấu hình VietQR & tính phí vận chuyển GHN"},
+    {"id": "TC-ORD-01", "module": "Order Saga", "endpoint": "POST /api/v1/orders & /shipping/calculate-fee", "desc": "Giỏ hàng hỗn hợp, cấu hình VietQR & tính phí vận chuyển GHN"},
     {"id": "TC-ORD-02", "module": "Order Saga", "endpoint": "POST /api/v1/orders", "desc": "Tính nguyên tử @Transactional Rollback khi lỗi slot_id 99999999"},
     {"id": "TC-ORD-03", "module": "Order Saga", "endpoint": "POST /api/v1/vouchers/apply", "desc": "Xác thực Voucher còn hạn trên DB & tính tiền giảm giá chuẩn"},
     {"id": "TC-ORD-04", "module": "Order Saga", "endpoint": "POST /api/v1/webhooks/payment/momo", "desc": "MoMo Webhook IPN & Tính Idempotent (Chống cộng tiền trùng)"},
@@ -446,7 +446,7 @@ def run_live_suite(args) -> int:
                 r_vqr = client.request("GET", "/settings/vietqr")
                 r_prov = client.request("GET", "/shipping/provinces")
                 r_wards = client.request("GET", "/shipping/wards?district_id=1442")
-                r_fee = client.request("POST", "/shipping/fee", {"to_district_id": 1442, "weight": 500})
+                r_fee = client.request("POST", "/shipping/calculate-fee", {"to_district_id": 1442, "weight": 500})
                 wards = unwrap_data(r_wards.data) or []
                 ward_names = " ".join(str(w.get("WardName", "")) for w in wards if isinstance(w, dict))
                 no_wrong_hanoi_ward = "Dịch Vọng" not in ward_names
@@ -559,7 +559,7 @@ def run_live_suite(args) -> int:
                 record(meta, "PASSED" if ok else "FAILED", res.elapsed_ms, f"STAFF xem sơ đồ POS 8 sân live -> HTTP {res.status} ({len(courts)} sân)")
 
             elif tc_id == "TC-POS-03":
-                res = client.request("POST", "/admin/checkin/scan", {"qr_code": "TICKET-INVALID-999999"}, token=staff_token)
+                res = client.request("POST", "/admin/checkin/scan", {"code": "TICKET-INVALID-999999"}, token=staff_token)
                 ok = res.status == 404
                 record(meta, "PASSED" if ok else "FAILED", res.elapsed_ms, f"Quét mã QR rác TICKET-INVALID-999999 -> HTTP {res.status} (Kỳ vọng 404)")
 
